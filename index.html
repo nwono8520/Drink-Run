@@ -360,23 +360,33 @@ function mat(color,rough){
   return matCache[k];
 }
 var SPH=new THREE.SphereGeometry(1,24,18);
+/* identical boxes/cones/capsules (fence pickets, roof panels, limbs...)
+   share one geometry instead of uploading thousands of copies */
+var geoCache={};
+function cachedGeo(key,make){
+  if(!geoCache[key])geoCache[key]=make();
+  return geoCache[key];
+}
 function sph(parent,color,x,y,z,sx,sy,sz,rough){
   var m=new THREE.Mesh(SPH,mat(color,rough));
   m.position.set(x,y,z);m.scale.set(sx,sy,sz);
   m.castShadow=true;parent.add(m);return m;
 }
 function capsule(parent,color,x,y,z,r,len,rx,ry,rz,rough){
-  var m=new THREE.Mesh(new THREE.CapsuleGeometry(r,len,6,16),mat(color,rough));
+  var m=new THREE.Mesh(cachedGeo("cap"+r+"_"+len,function(){
+    return new THREE.CapsuleGeometry(r,len,6,16);}),mat(color,rough));
   m.position.set(x,y,z);m.rotation.set(rx||0,ry||0,rz||0);
   m.castShadow=true;parent.add(m);return m;
 }
 function box(parent,color,x,y,z,sx,sy,sz,rx,ry,rz){
-  var m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),mat(color,0.6));
+  var m=new THREE.Mesh(cachedGeo("box"+sx+"_"+sy+"_"+sz,function(){
+    return new THREE.BoxGeometry(sx,sy,sz);}),mat(color,0.6));
   m.position.set(x,y,z);m.rotation.set(rx||0,ry||0,rz||0);
   m.castShadow=true;parent.add(m);return m;
 }
 function cone(parent,color,x,y,z,r,h,rx,ry,rz){
-  var m=new THREE.Mesh(new THREE.ConeGeometry(r,h,20),mat(color,0.55));
+  var m=new THREE.Mesh(cachedGeo("cone"+r+"_"+h,function(){
+    return new THREE.ConeGeometry(r,h,20);}),mat(color,0.55));
   m.position.set(x,y,z);m.rotation.set(rx||0,ry||0,rz||0);
   m.castShadow=true;parent.add(m);return m;
 }
@@ -457,103 +467,66 @@ function bodyStripesFn(darkHex,bands,halfW,fadeBelly){
     if(f>0)c.lerp(dark,f);
   };
 }
-/* ---- zebra: stripes follow real zebra logic --------------------------------
-   Torso stripes run from the spine down the flank, near-vertical over the
-   ribs, fanning diagonally over shoulder and hindquarter, bowing with the
-   ribcage, tapering to a point above the white belly. Widths/spacing vary,
-   the two flanks differ slightly, one stripe forks, faint brown shadow
-   stripes sit between some black ones, and a dorsal line runs along the
-   spine. All painted flat on the surface. */
+/* ---- zebra: chibi sticker look -------------------------------------------
+   Few, bold, clean black stripes painted flat on a white body: torso
+   stripes run from the spine down the flank and taper to a point above
+   the belly, neck bands slant with the crest, a handful of thick
+   forehead stripes sweep back over a clean white cheek, legs wear
+   bold horizontal rings. No shadow stripes, no forks, no fine detail. */
 function zebraBodyFn(darkHex){
-  var dark=new THREE.Color(darkHex),shadow=new THREE.Color("#c9ae8e");
+  var dark=new THREE.Color(darkHex);
   /* [x at mid-flank, half-width, fan: + shoulder / - hindquarter] */
-  var stripes=[[-0.86,0.040,-0.16],[-0.70,0.058,-0.13],[-0.53,0.072,-0.09],
-    [-0.36,0.060,-0.05],[-0.19,0.078,-0.02],[-0.02,0.066,0.01],[0.15,0.076,0.04],
-    [0.32,0.060,0.07],[0.48,0.070,0.10],[0.63,0.056,0.13],[0.76,0.042,0.15]];
-  return function(x,y,z,c){
-    var side=sstep(0.05,0.55,Math.abs(z))*(z<0?1:-1); /* flanks not identical */
-    var f=0,sf=0,i,s,cx,w,d,ff,endY;
-    for(i=0;i<stripes.length;i++){
-      s=stripes[i];
-      cx=s[0]+s[2]*(0.30-y)+0.030*(1-y*y)+side*0.018*Math.sin(i*2.7);
-      w=s[1]*(0.55+0.55*sstep(-0.75,0.55,y))*(1+0.12*Math.sin(y*3.1+i*1.7));
-      d=Math.abs(x-cx);
-      ff=1-sstep(w-0.018,w+0.018,d);
-      endY=-0.52-0.16*(((i*37)%5)/4);          /* pointed ends above the belly */
-      ff*=sstep(endY-0.10,endY+0.22,y);
-      if(ff>f)f=ff;
-      if(i%2===0){                              /* faint brown shadow stripe */
-        var sd=Math.abs(x-(cx-w-0.038));
-        var sff=(1-sstep(0.008,0.030,sd))*sstep(-0.45,0.10,y)*(1-sstep(0.72,0.95,y))*0.38;
-        if(sff>sf)sf=sff;
-      }
-    }
-    /* one stripe forks as it reaches the belly */
-    if(y<0.05){
-      var bf=(1-sstep(0.016,0.042,Math.abs(x-(0.055-0.16*y))))*
-        sstep(-0.62,-0.35,y)*(1-sstep(-0.08,0.05,y));
-      if(bf>f)f=bf;
-    }
-    /* dorsal stripe along the spine */
-    var dorsal=(1-sstep(0.035,0.078,Math.abs(z)))*sstep(0.70,0.92,y)*
-      (1-sstep(0.70,0.92,x))*sstep(-0.98,-0.78,x);
-    if(dorsal*0.92>f)f=dorsal*0.92;
-    if(sf>0)c.lerp(shadow,sf*(1-f));
-    if(f>0)c.lerp(dark,f);
-  };
-}
-/* neck: bands wrap the neck from mane to throat, slanting as they go,
-   thinner at the throat (local +x side of the capsule) */
-function zebraNeckFn(darkHex){
-  var dark=new THREE.Color(darkHex);
-  var bands=[[-0.46,0.045],[-0.30,0.060],[-0.14,0.050],[0.02,0.065],
-    [0.18,0.052],[0.34,0.060],[0.47,0.040]];
-  return function(x,y,z,c){
-    var t=y-0.55*x,f=0;
-    for(var i=0;i<bands.length;i++){
-      var w=bands[i][1]*(0.72+0.48*sstep(0.27,-0.27,x));
-      f=Math.max(f,1-sstep(w-0.016,w+0.016,Math.abs(t-bands[i][0])));
-    }
-    if(f>0)c.lerp(dark,f);
-  };
-}
-/* head: fine stripes sweep down the cheeks, curving back toward the jaw,
-   fading out before the plain dark muzzle; a centre line runs over the
-   forehead into the mane */
-function zebraHeadFn(darkHex){
-  var dark=new THREE.Color(darkHex);
-  var stripes=[[-0.62,0.034],[-0.40,0.038],[-0.18,0.034],[0.04,0.036],[0.24,0.030]];
+  var stripes=[[-0.74,0.085,-0.14],[-0.44,0.100,-0.08],[-0.13,0.105,-0.02],
+    [0.18,0.100,0.04],[0.47,0.092,0.09],[0.72,0.075,0.13]];
   return function(x,y,z,c){
     var f=0;
     for(var i=0;i<stripes.length;i++){
-      var cx=stripes[i][0]-0.20*Math.max(0,0.20-y)+0.06*Math.max(0,y-0.20);
-      f=Math.max(f,1-sstep(stripes[i][1]-0.014,stripes[i][1]+0.014,Math.abs(x-cx)));
+      var st=stripes[i];
+      var cx=st[0]+st[2]*(0.25-y);
+      /* full width over the back, tapering to a point at the belly */
+      var w=st[1]*(0.30+0.70*sstep(-0.55,0.30,y));
+      var ff=1-sstep(w-0.012,w+0.012,Math.abs(x-cx));
+      ff*=sstep(-0.72,-0.42,y);
+      if(ff>f)f=ff;
     }
-    f*=(1-sstep(0.36,0.60,x))*sstep(-0.88,-0.48,y)*(1-sstep(0.62,0.92,y)*0.85);
-    var centre=(1-sstep(0.030,0.070,Math.abs(z)))*sstep(0.42,0.72,y)*
-      (1-sstep(0.28,0.52,x))*sstep(-0.95,-0.70,x);
-    if(centre>f)f=centre;
     if(f>0)c.lerp(dark,f);
   };
 }
-/* legs: horizontal rings, like striped socks, stopping above the hoof */
+/* neck: four bold bands slanting from crest to throat */
+function zebraNeckFn(darkHex){
+  var dark=new THREE.Color(darkHex);
+  var bands=[[-0.40,0.075],[-0.13,0.088],[0.14,0.082],[0.40,0.062]];
+  return function(x,y,z,c){
+    var t=y-0.55*x,f=0;
+    for(var i=0;i<bands.length;i++)
+      f=Math.max(f,1-sstep(bands[i][1]-0.013,bands[i][1]+0.013,Math.abs(t-bands[i][0])));
+    if(f>0)c.lerp(dark,f);
+  };
+}
+/* head: thick forehead stripes sweeping back, clean white cheeks so the
+   big eye and blush sit on plain white, plain grey muzzle in front */
+function zebraHeadFn(darkHex){
+  var dark=new THREE.Color(darkHex);
+  var stripes=[[-0.58,0.080],[-0.30,0.088],[-0.03,0.085],[0.23,0.072]];
+  return function(x,y,z,c){
+    var f=0;
+    for(var i=0;i<stripes.length;i++){
+      var cx=stripes[i][0]-0.22*Math.max(0,0.35-y);
+      f=Math.max(f,1-sstep(stripes[i][1]-0.013,stripes[i][1]+0.013,Math.abs(x-cx)));
+    }
+    f*=sstep(-0.18,0.22,y)*(1-sstep(0.38,0.62,x));
+    if(f>0)c.lerp(dark,f);
+  };
+}
+/* legs: three bold horizontal rings above the dark hoof */
 function zebraLegFn(darkHex){
   var dark=new THREE.Color(darkHex);
-  var bands=[[0.24,0.040],[0.10,0.050],[-0.04,0.045],[-0.18,0.040]];
-  return function(x,y,z,c){
-    var t=y+0.015*Math.sin(Math.atan2(z,x)*3+y*8),f=0;
-    for(var i=0;i<bands.length;i++)
-      f=Math.max(f,1-sstep(bands[i][1]-0.015,bands[i][1]+0.015,Math.abs(t-bands[i][0])));
-    f*=sstep(-0.34,-0.26,y);
-    if(f>0)c.lerp(dark,f);
-  };
-}
-function zebraTailFn(darkHex){
-  var dark=new THREE.Color(darkHex),bands=[0.16,0.02,-0.12];
+  var bands=[[0.23,0.062],[0.02,0.070],[-0.19,0.058]];
   return function(x,y,z,c){
     var f=0;
     for(var i=0;i<bands.length;i++)
-      f=Math.max(f,1-sstep(0.020,0.052,Math.abs(y-bands[i])));
+      f=Math.max(f,1-sstep(bands[i][1]-0.013,bands[i][1]+0.013,Math.abs(y-bands[i][0])));
+    f*=sstep(-0.36,-0.28,y);
     if(f>0)c.lerp(dark,f);
   };
 }
@@ -695,7 +668,7 @@ function buildAnimal(id){
     giraffe:{c:"#f6bd55",belly:"#ffe3a3",dark:"#a85f22",leg:0.72,legC:"#f6bd55",foot:"#a85f22",rx:0.76,ry:0.54,rz:0.50,headX:0.92,headY:1.28,headR:0.34},
     sheep:  {c:"#fffaf2",belly:"#fff5f8",dark:"#6b5a72",leg:0.40,legC:"#6b5a72",foot:"#4c3f55",rx:0.74,ry:0.58,rz:0.56,headX:0.80,headY:0.20,headR:0.34},
     raccoon:{c:"#93a2b4",belly:"#e8eef5",dark:"#39465a",leg:0.42,legC:"#7c8b9f",foot:"#39465a",rx:0.78,ry:0.57,rz:0.55,headX:0.76,headY:0.26,headR:0.42},
-    zebra:  {c:"#faf6ee",belly:"#ffffff",dark:"#26222b",leg:0.58,legC:"#faf6ee",foot:"#3a3230",rx:0.78,ry:0.56,rz:0.52,headX:0.82,headY:0.52,headR:0.38},
+    zebra:  {c:"#ffffff",belly:"#ffffff",dark:"#26222b",leg:0.46,legC:"#ffffff",foot:"#4a4442",rx:0.70,ry:0.50,rz:0.48,headX:0.78,headY:0.62,headR:0.50},
     tiger:  {c:"#ff9f2e",belly:"#fff1dc",dark:"#3a2a1a",leg:0.46,legC:"#ff9f2e",foot:"#fff1dc",rx:0.80,ry:0.57,rz:0.55,headX:0.78,headY:0.28,headR:0.43}
   }[id];
   var bodyY=P.leg+P.ry*0.78;
@@ -790,14 +763,15 @@ function buildAnimal(id){
   if(id==="duck")capsule(body,"#ffffff",0.50,0.40,0,0.27,0.34,0,0,-0.30);
   if(id==="turtle")capsule(body,"#7ed491",0.72,0.04,0,0.17,0.30,0,0,-1.25);
   if(id==="zebra"){
-    paintedCapsule(body,P.c,zebraNeckFn(P.dark),0.62,0.34,0,0.27,0.42,-0.7);
-    /* erect mane of alternating black / white tufts along the crest */
-    for(var zi=0;zi<10;zi++){
-      var zt=-0.44+zi*0.11;
-      var zm=sph(body,zi%2?"#faf6ee":P.dark,
-        0.62+0.64*zt-0.24,0.34+0.76*zt+0.24,0,
-        0.085,0.21-0.05*Math.abs(zt),0.038,0.85);
-      zm.rotation.z=-0.7;
+    paintedCapsule(body,P.c,zebraNeckFn(P.dark),0.55,0.34,0,0.26,0.40,-0.7);
+    /* punk mane: chunky rounded tufts, black and white alternating,
+       standing along the crest from behind the head to the withers */
+    for(var zi=0;zi<9;zi++){
+      var zt=zi/8;
+      var zm=sph(body,zi%2?"#ffffff":P.dark,
+        0.50-0.46*zt,0.96-0.50*zt,0,
+        0.105,0.25-0.07*zt,0.075,0.85);
+      zm.rotation.z=0.42+0.25*zt;
     }
   }
 
@@ -810,14 +784,14 @@ function buildAnimal(id){
     paintedTail(tail,[[0,0,0],[-0.20,0.02,0],[-0.38,0.14,0],[-0.50,0.34,0],[-0.56,0.55,0]],
       0.105,P.c,tigerTailFn(P.dark),P.dark);
   }else if(id==="zebra"){
-    paintedCapsule(tail,P.c,zebraTailFn(P.dark),-0.14,-0.22,0,0.055,0.42,0.5);
-    sph(tail,P.dark,-0.30,-0.52,0,0.10,0.17,0.10,0.85);
+    capsule(tail,"#ffffff",-0.12,-0.24,0,0.045,0.40,0,0,0.35);
+    sph(tail,P.dark,-0.25,-0.56,0,0.09,0.18,0.09,0.85);
   }else if(id==="giraffe"){
     capsule(tail,P.c,-0.14,-0.22,0,0.055,0.42,0,0,0.5);
     sph(tail,P.dark,-0.30,-0.52,0,0.10,0.17,0.10,0.85);
   }else if(id==="duck"){
-    var dt1=sph(tail,"#ffffff",-0.14,0.10,0,0.30,0.17,0.24,0.85);dt1.rotation.z=0.55;
-    var dt2=sph(tail,"#fff3d6",-0.34,0.26,0,0.20,0.11,0.16,0.85);dt2.rotation.z=0.8;
+    /* one small round pom-pom ball tail, tucked against the rump */
+    sph(tail,"#ffffff",-0.13,0.10,0,0.20,0.19,0.20,0.9);
   }else if(id==="sheep"){
     sph(tail,"#ffffff",-0.08,0.06,0,0.22,0.21,0.22,0.98);sph(tail,"#fffaf2",-0.20,0.16,0,0.16,0.15,0.16,0.98);
   }else if(id==="turtle"){
@@ -879,12 +853,18 @@ function buildAnimal(id){
     sph(head,"#8a5a33",hr*1.14,-hr*0.18,-0.09,0.04,0.035,0.035,0.4);
   }
   if(id==="zebra"){
-    /* plain dark muzzle, no stripes — as on a real zebra */
-    sph(head,"#4a3a34",hr*0.72,-hr*0.30,0,hr*0.56,hr*0.44,hr*0.48,0.6);
-    sph(head,"#3d2f2b",hr*1.08,-hr*0.26,0,hr*0.30,hr*0.36,hr*0.40,0.6);
-    sph(head,"#241c1a",hr*1.30,-hr*0.16,0.09,0.042,0.052,0.038,0.4);
-    sph(head,"#241c1a",hr*1.30,-hr*0.16,-0.09,0.042,0.052,0.038,0.4);
-    capsule(head,"#241c1a",hr*1.24,-hr*0.52,0,0.013,0.09,Math.PI/2,0,0);
+    /* round grey muzzle with nostrils and a little mouth line */
+    sph(head,"#9aa0a8",hr*0.72,-hr*0.32,0,hr*0.58,hr*0.47,hr*0.50,0.55);
+    sph(head,"#878e98",hr*1.10,-hr*0.28,0,hr*0.32,hr*0.38,hr*0.42,0.55);
+    sph(head,"#3a3f46",hr*1.34,-hr*0.18,0.10,0.045,0.058,0.040,0.4);
+    sph(head,"#3a3f46",hr*1.34,-hr*0.18,-0.10,0.045,0.058,0.040,0.4);
+    capsule(head,"#3a3f46",hr*1.30,-hr*0.56,0,0.014,0.08,Math.PI/2,0,0);
+    /* mane tufts continue over the top of the head, punk fringe */
+    [[-0.02,0.98,0.30,P.dark],[-0.34,0.94,0.52,"#ffffff"],[-0.62,0.82,0.72,P.dark]]
+    .forEach(function(t){
+      var tu=sph(head,t[3],hr*t[0],hr*t[1],0,0.105,0.22,0.075,0.85);
+      tu.rotation.z=t[2];
+    });
   }
   if(id==="tiger"){
     sph(head,"#fff1dc",hr*0.55,-hr*0.34,0,hr*0.55,hr*0.42,hr*0.55);
@@ -929,9 +909,11 @@ function buildAnimal(id){
         sph(ear,"#b98a5e",0,0.02,0,0.10,0.11,0.06,0.75);
         sph(ear,"#e8b4a0",0.02,0.02,side*0.045,0.055,0.06,0.03,0.8);
       }else if(id==="zebra"){
-        sph(ear,P.c,0,0.06,0,0.13,0.17,0.08,0.75);
-        sph(ear,P.dark,0,0.19,0,0.10,0.08,0.065,0.75);
-        sph(ear,"#ffb6c9",0.03,0.05,side*0.05,0.07,0.10,0.035,0.8);
+        ear.position.set(-hr*0.44,hr*0.84,side*hr*0.56);
+        ear.rotation.x=side*-0.18;
+        sph(ear,P.dark,0,0.07,-side*0.015,0.155,0.215,0.07,0.75);
+        sph(ear,"#ffffff",0.01,0.06,side*0.03,0.135,0.19,0.07,0.75);
+        sph(ear,"#ffb6c9",0.03,0.05,side*0.085,0.080,0.125,0.038,0.8);
       }else if(id==="sheep"){
         var se=sph(ear,"#8a7595",0,-0.14,side*0.10,0.11,0.22,0.065,0.85);se.rotation.x=side*0.35;
         var sei=sph(ear,"#ffb6c9",0.02,-0.14,side*0.155,0.07,0.15,0.035,0.85);sei.rotation.x=side*0.35;
@@ -955,7 +937,7 @@ function buildAnimal(id){
   var eyeX=id==="duck"?hr*0.55:hr*0.68, eyeY=hr*0.22, eyeZ=hr*0.58, eyeR=0.082;
   if(id==="raccoon"){eyeX=hr*0.72;eyeY=hr*0.16;eyeZ=hr*0.55;}
   if(id==="capy"){eyeX=hr*0.60;eyeY=hr*0.36;eyeZ=hr*0.68;eyeR=0.058;}
-  if(id==="zebra"){eyeX=hr*0.60;eyeY=hr*0.28;eyeZ=hr*0.62;eyeR=0.075;}
+  if(id==="zebra"){eyeX=hr*0.58;eyeY=hr*0.16;eyeZ=hr*0.64;eyeR=0.095;}
   eye(head,eyeX,eyeY,eyeZ,eyeR);
   eye(head,eyeX,eyeY,-eyeZ,eyeR);
   if(id==="capy"){
@@ -1028,11 +1010,11 @@ function buildCar(){
     var flame=new THREE.Group();
     flame.position.set(-1.18,-0.38,side*0.30);
     flame.visible=false;
-    [[1.60,0.215,0xff5e00,0.50,-0.74],
-     [1.18,0.155,0xffa200,0.72,-0.53],
-     [0.84,0.108,0xffd23f,0.88,-0.37],
-     [0.56,0.078,0x35b6ff,0.95,-0.25],
-     [0.34,0.046,0xdff6ff,1.00,-0.15]].forEach(function(L){
+    [[2.50,0.285,0xff5e00,0.50,-1.15],
+     [1.90,0.205,0xffa200,0.72,-0.86],
+     [1.35,0.145,0xffd23f,0.88,-0.60],
+     [0.92,0.102,0x35b6ff,0.95,-0.40],
+     [0.55,0.060,0xdff6ff,1.00,-0.23]].forEach(function(L){
       var coneMesh=new THREE.Mesh(new THREE.ConeGeometry(L[1],L[0],20),
         new THREE.MeshBasicMaterial({color:L[2],transparent:true,opacity:L[3],
           blending:THREE.AdditiveBlending,depthWrite:false}));
@@ -1043,13 +1025,13 @@ function buildCar(){
     });
     var glow=new THREE.Mesh(SPH,new THREE.MeshBasicMaterial({color:0xff8c1a,
       transparent:true,opacity:0.55,blending:THREE.AdditiveBlending,depthWrite:false}));
-    glow.scale.set(0.20,0.16,0.16);glow.position.x=-0.06;
+    glow.scale.set(0.29,0.23,0.23);glow.position.x=-0.06;
     glow.renderOrder=6;glow.castShadow=false;
     flame.add(glow);
     body.add(flame);
     exhaustFlames.push(flame);
   });
-  var exhaustLight=new THREE.PointLight(0xff8c1a,0,7,1.6);
+  var exhaustLight=new THREE.PointLight(0xff8c1a,0,9,1.6);
   exhaustLight.position.set(-1.7,-0.3,0);body.add(exhaustLight);
   /* fenders */
   [[0.64,0.54],[0.64,-0.54],[-0.64,0.54],[-0.64,-0.54]].forEach(function(p){
@@ -1086,24 +1068,24 @@ function poseAnimal(a,phase,run,tumble){
   if(a.id==="car"){
     /* wheels spin hard, body shudders with engine vibration at speed */
     a.wheels.forEach(function(w){w.rotation.z=-phase*1.9;});
-    a.body.position.y=a.bodyY+Math.abs(Math.sin(phase*1.4))*0.04*run
-      +Math.sin(phase*7.3)*0.013*run*run;
-    a.body.rotation.z=Math.sin(phase*1.4)*0.016*run
-      +Math.sin(phase*9.1)*0.006*run*run+(tumble||0);
-    a.body.rotation.x=Math.sin(phase*0.7)*0.012*run+Math.sin(phase*8.2)*0.005*run*run;
+    a.body.position.y=a.bodyY+Math.abs(Math.sin(phase*1.4))*0.05*run
+      +Math.sin(phase*7.3)*0.021*run*run;
+    a.body.rotation.z=Math.sin(phase*1.4)*0.020*run
+      +Math.sin(phase*9.1)*0.010*run*run+(tumble||0);
+    a.body.rotation.x=Math.sin(phase*0.7)*0.015*run+Math.sin(phase*8.2)*0.008*run*run;
     a.head.rotation.z=Math.sin(phase*1.4+0.5)*0.02*run;
     a.head.rotation.y=Math.sin(phase*0.5)*0.04*run;
     /* exhaust flames: length and girth flicker every frame, scaled by speed */
-    var lv=a.flameOn?Math.max(0,Math.min(1.15,a.flameLevel||0)):0;
+    var lv=a.flameOn?Math.max(0,Math.min(1.35,a.flameLevel||0)):0;
     a.exhaustFlames.forEach(function(fl){
       fl.visible=lv>0.04;
       if(fl.visible){
-        fl.scale.set(lv*(0.82+Math.random()*0.55),
-                     lv*(0.78+Math.random()*0.40),
-                     lv*(0.78+Math.random()*0.40));
+        fl.scale.set(lv*(0.85+Math.random()*0.70),
+                     lv*(0.82+Math.random()*0.50),
+                     lv*(0.82+Math.random()*0.50));
       }
     });
-    a.exhaustLight.intensity=lv*(2.2+Math.random()*2.4);
+    a.exhaustLight.intensity=lv*(3.0+Math.random()*3.2);
     return;
   }
   var bob=Math.abs(Math.sin(phase))*0.13*run;
@@ -1183,8 +1165,17 @@ var carThumb=null; /* captured select-card image of the car, for the result list
   disc.rotation.x=-Math.PI/2;disc.position.y=0.01;pScene.add(disc);
 })();
 
-/* ================= race scene (built lazily on first START) ================= */
-var TRACK=158,LANE_W=1.32;   /* champion finishes in ~15s */
+/* ================= race scene =================
+   Built in small time-sliced stages during character select (see
+   scheduleRaceBuild), never synchronously on START: building the town,
+   eight clay animals and every prop plus compiling shaders used to
+   freeze the main thread for seconds on a phone, and the wall-clock
+   countdown then skipped straight to RUN!. START now only flips state;
+   if a player somehow taps it before prewarm finishes, the start is
+   queued (pendingStart) and fires the moment the build completes,
+   with the select screen still animating meanwhile. */
+var TRACK=158,LANE_W=1.32;   /* champion finishes in ~12.5s, last ~13.6s
+                                (Monte-Carlo simulated; secret car ~3.5s) */
 var renderer,scene,camera,sun,racers3d=[],car3d=null,dustBalls=[],speedLines=[],confetti=[];
 var badgeSprites=[],badgeRings=[],iconSprites=[],flagMeshes=[];
 var spawnDust,spawnSpeedLine,spawnConfetti,setBadge,raceReady=false;
@@ -1197,15 +1188,14 @@ function slotZ(slot,n){
   var spacing=n<=2?2.3:n<=3?2.05:n<=5?1.72:LANE_W;
   return (slot-(n-1)/2)*spacing;
 }
-function badgeY(id){return id==="giraffe"?3.32:id==="duck"?2.38:id==="car"?2.05:2.28;}
+function badgeY(id){return id==="giraffe"?3.32:id==="duck"?2.38:id==="zebra"?2.52:id==="car"?2.05:2.28;}
 function seededRand(seed){var a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 var flatCache={};
 function matFlat(color){
   if(!flatCache[color])flatCache[color]=new THREE.MeshStandardMaterial({color:new THREE.Color(color),roughness:0.9,flatShading:true});
   return flatCache[color];
 }
-function initRace(){
-if(raceReady)return;raceReady=true;
+function* buildRaceStages(){
 renderer=new THREE.WebGLRenderer({canvas:document.getElementById("gl"),antialias:true});
 renderer.setPixelRatio(Math.min(1.75,window.devicePixelRatio||1));
 renderer.outputColorSpace=THREE.SRGBColorSpace;
@@ -1231,19 +1221,22 @@ function canvasTex(w,h,draw,rx,ry){
 var rnd=seededRand(20261217);
 
 /* ---- bright grass field, no lane lines ---- */
-(function(){
+{
   var ground=new THREE.Mesh(new THREE.PlaneGeometry(460,260),
     new THREE.MeshStandardMaterial({color:0x67e05c,roughness:1}));
   ground.rotation.x=-Math.PI/2;ground.position.set(55,-0.02,-14);
   ground.receiveShadow=true;scene.add(ground);
   var patchCols=[0x63dc58,0x6fe562,0x65de5c,0x71e866];
+  var patchMats=patchCols.map(function(c){
+    return new THREE.MeshStandardMaterial({color:c,roughness:1});});
   var patchGeo=new THREE.CircleGeometry(1,26);
   for(var i=0;i<60;i++){
-    var p=new THREE.Mesh(patchGeo,new THREE.MeshStandardMaterial({color:patchCols[i%4],roughness:1}));
+    var p=new THREE.Mesh(patchGeo,patchMats[i%4]);
     p.rotation.x=-Math.PI/2;
     p.position.set(-26+rnd()*(TRACK+70),0.004+(i%5)*0.0012,-17+rnd()*27);
     p.scale.set(1.6+rnd()*2.8,0.9+rnd()*1.3,1);
     p.receiveShadow=true;scene.add(p);
+    if(i%20===19)yield;
   }
   /* grass tufts + tiny flowers sprinkled on the field */
   var tuftGeo=new THREE.ConeGeometry(0.10,0.30,7);
@@ -1253,14 +1246,17 @@ var rnd=seededRand(20261217);
     tu.position.set(-22+rnd()*(TRACK+58),0.13,-9.5+rnd()*18.5);
     tu.rotation.z=(rnd()-0.5)*0.35;tu.scale.setScalar(0.8+rnd()*0.9);
     scene.add(tu);
+    if(ti%50===49)yield;
   }
   var fCols=["#ffffff","#ffd23f","#ff8fab","#fff3b0"];
   for(var fi=0;fi<80;fi++){
     var fz=-9+rnd()*18;
     if(Math.abs(fz)<5.6&&rnd()<0.55)fz+=(fz<0?-1:1)*3.4;
     sph(scene,fCols[fi%4],-20+rnd()*(TRACK+54),0.13,fz,0.09,0.07,0.09,0.8).castShadow=false;
+    if(fi%40===39)yield;
   }
-})();
+}
+yield;
 
 /* ---- village scenery builders (town band behind the field) ---- */
 function gableRoof(g,w,d,h,color,y){
@@ -1445,7 +1441,7 @@ function bush(x,z,s){
 }
 
 /* town band: varied sequence along the whole course */
-(function(){
+{
   var walls=["#fff4e0","#ffe3ec","#e2f4ff","#fff0d6","#e6f7e0"];
   var roofs=["#e85d75","#1d8f83","#2f56b8","#f4845f","#c93a57"];
   var shops=[["#ffe3ec","#e85d75","Café"],["#fff4e0","#1d8f83","Kiosk"],
@@ -1462,6 +1458,7 @@ function bush(x,z,s){
     else{tree(x-1.6,z,s+0.25,rnd()<0.4);tree(x+1.9,z+0.8,s,rnd()<0.5);bush(x+0.2,z+2.6,0.9);}
     /* far tree line for depth at top of frame */
     if(ki%2===0)tree(x+3.4,-18.5-rnd()*3,1.7+rnd()*0.6,rnd()<0.5);
+    yield;
   }
   /* front prop row between town and field */
   var props=["rock","logs","fence","bush","sign","rock","balloon","logs","fence","bush"];
@@ -1477,13 +1474,16 @@ function bush(x,z,s){
     else if(prop==="sign"){var sg=signs[pi%4];signpost(px,pz,sg[0],sg[1]);}
     else if(prop==="balloon")balloons(px,pz);
     else bush(px,pz,1.0+rnd()*0.4);
+    yield;
   }
   /* low foreground accents along bottom edge (never tall enough to hide runners) */
   for(var fx2=-16;fx2<TRACK+26;fx2+=9+rnd()*6){
     if(rnd()<0.5)rock(fx2,7.6+rnd()*0.8,0.55+rnd()*0.3);
     else bush(fx2,7.8+rnd()*0.8,0.62+rnd()*0.25);
+    yield;
   }
-})();
+}
+yield;
 
 /* ---- start & finish ---- */
 function checkerTex(){
@@ -1546,19 +1546,24 @@ function gate(x,label,boardColor,big,boardDX){
   return g;
 }
 gate(0,"START",["#3ec6b8","#1d8f83"],false,-3.1);
+yield;
 gate(TRACK,"FINISH",["#3db9f2","#0b5ed7"],true,3.4);
+yield;
 
 /* ---- race animals, number badges, event icons ---- */
-racers3d=ANIMALS.map(function(a,i){
-  var m=buildAnimal(a.id);
-  m.group.position.set(0,0,slotZ(i,8));
-  m.group.scale.setScalar(1.12);
-  scene.add(m.group);return m;
-});
+racers3d=[];
+for(var ai=0;ai<ANIMALS.length;ai++){
+  var am=buildAnimal(ANIMALS[ai].id);
+  am.group.position.set(0,0,slotZ(ai,8));
+  am.group.scale.setScalar(1.12);
+  scene.add(am.group);racers3d.push(am);
+  yield;
+}
 car3d=buildCar();
 car3d.group.scale.setScalar(1.12);
 car3d.group.visible=false;
 scene.add(car3d.group);
+yield;
 badgeSprites=ANIMALS.map(function(){
   var sp=new THREE.Sprite(new THREE.SpriteMaterial({transparent:true,depthWrite:false}));
   sp.scale.set(0.52,0.52,1);sp.visible=false;sp.renderOrder=5;scene.add(sp);return sp;
@@ -1591,20 +1596,28 @@ iconSprites=ANIMALS.map(function(){
   var sp=new THREE.Sprite(new THREE.SpriteMaterial({transparent:true,depthWrite:false}));
   sp.scale.set(0.68,0.68,1);sp.visible=false;sp.renderOrder=6;scene.add(sp);return sp;
 });
+/* number badges are pre-rendered once (1-8) and reused every race, so
+   START never pays canvas + texture-upload cost per racer */
+var badgeTex={};
+for(var bn=1;bn<=8;bn++){
+  var bcv=document.createElement("canvas");bcv.width=bcv.height=176;
+  var bc=bcv.getContext("2d");
+  var bgrad=bc.createRadialGradient(70,62,8,88,88,80);
+  bgrad.addColorStop(0,"#fff3b0");bgrad.addColorStop(0.55,"#ffd23f");bgrad.addColorStop(1,"#ffb703");
+  bc.fillStyle=bgrad;bc.beginPath();bc.arc(88,88,78,0,7);bc.fill();
+  bc.lineWidth=13;bc.strokeStyle="#ffffff";bc.stroke();
+  bc.font="900 104px system-ui";bc.textAlign="center";bc.textBaseline="middle";
+  bc.fillStyle="#5b3400";bc.fillText(bn,88,94);
+  var btex=new THREE.CanvasTexture(bcv);btex.colorSpace=THREE.SRGBColorSpace;
+  badgeTex[bn]=btex;
+}
 setBadge=function(i,num){
   var sp=badgeSprites[i];
-  if(sp.material.map)sp.material.map.dispose();
-  var cv=document.createElement("canvas");cv.width=cv.height=176;
-  var c=cv.getContext("2d");
-  var grad=c.createRadialGradient(70,62,8,88,88,80);
-  grad.addColorStop(0,"#fff3b0");grad.addColorStop(0.55,"#ffd23f");grad.addColorStop(1,"#ffb703");
-  c.fillStyle=grad;c.beginPath();c.arc(88,88,78,0,7);c.fill();
-  c.lineWidth=13;c.strokeStyle="#ffffff";c.stroke();
-  c.font="900 104px system-ui";c.textAlign="center";c.textBaseline="middle";
-  c.fillStyle="#5b3400";c.fillText(num,88,94);
-  var tex=new THREE.CanvasTexture(cv);tex.colorSpace=THREE.SRGBColorSpace;
-  sp.material.map=tex;sp.material.needsUpdate=true;
+  if(sp.material.map!==badgeTex[num]){
+    sp.material.map=badgeTex[num];sp.material.needsUpdate=true;
+  }
 };
+yield;
 
 /* ---- funny event props: clay 3D rocket / wings / bee / spring / banana ---- */
 function buildRocket(){
@@ -1665,20 +1678,22 @@ function buildSpring(){
   g.position.set(0,-0.62,0);g.visible=false;
   return g;
 }
-funnyProps=ANIMALS.map(function(a,i){
-  var rocket=buildRocket();racers3d[i].group.add(rocket);
-  var wings=buildWings();wings.forEach(function(w){racers3d[i].group.add(w);});
-  var bee=buildBee();racers3d[i].group.add(bee);
-  var spring=buildSpring();racers3d[i].group.add(spring);
+funnyProps=[];
+for(var fi2=0;fi2<ANIMALS.length;fi2++){
+  var rocket=buildRocket();racers3d[fi2].group.add(rocket);
+  var wings=buildWings();wings.forEach(function(w){racers3d[fi2].group.add(w);});
+  var bee=buildBee();racers3d[fi2].group.add(bee);
+  var spring=buildSpring();racers3d[fi2].group.add(spring);
   var soot=new THREE.Group();
-  var hr2=a.id==="giraffe"?0.34:0.42;
+  var hr2=ANIMALS[fi2].id==="giraffe"?0.34:0.42;
   var sm=new THREE.MeshStandardMaterial({color:new THREE.Color("#2b2b3a"),roughness:1,transparent:true,opacity:0.82});
   [[hr2*0.55,0.02,0.16,0.30],[hr2*0.62,-0.16,-0.14,0.26],[hr2*0.30,0.24,-0.05,0.24],[hr2*0.75,-0.05,0.02,0.22]].forEach(function(q){
     var m=new THREE.Mesh(SPH,sm);m.position.set(q[0],q[1],q[2]);m.scale.set(q[3]*0.55,q[3],q[3]);soot.add(m);
   });
-  soot.visible=false;racers3d[i].head.add(soot);
-  return {rocket:rocket,wings:wings,bee:bee,spring:spring,soot:soot};
-});
+  soot.visible=false;racers3d[fi2].head.add(soot);
+  funnyProps.push({rocket:rocket,wings:wings,bee:bee,spring:spring,soot:soot});
+  yield;
+}
 /* banana: flying fruit + peel on the ground */
 bananaFly=(function(){
   var g=new THREE.Group();
@@ -1687,6 +1702,7 @@ bananaFly=(function(){
   capsule(g,"#7c5327",0.30,0.16,0,0.05,0.14,0,0,-0.7);
   g.visible=false;scene.add(g);return g;
 })();
+yield;
 bananaPeel=(function(){
   var g=new THREE.Group();
   sph(g,"#fff3b0",0,0.10,0,0.20,0.12,0.20,0.6);
@@ -1700,6 +1716,7 @@ bananaPeel=(function(){
   g.visible=false;scene.add(g);return g;
 })();
 /* ---- negative-skill projectiles: durian / bomb / octopus (clay models) ---- */
+yield;
 durianFly=(function(){
   var g=new THREE.Group();
   sph(g,"#7a9a3d",0,0,0,0.34,0.40,0.34,0.85);
@@ -1714,6 +1731,7 @@ durianFly=(function(){
   capsule(g,"#6e4a26",0,0.48,0,0.055,0.18,0,0,0.25);
   g.visible=false;scene.add(g);return g;
 })();
+yield;
 bombFly=(function(){
   var g=new THREE.Group();
   sph(g,"#2b2b3a",0,0,0,0.36,0.36,0.36,0.35);
@@ -1730,6 +1748,7 @@ bombFly=(function(){
   g.userData.spark=spark;
   g.visible=false;scene.add(g);return g;
 })();
+yield;
 octoFly=(function(){
   var g=new THREE.Group();
   sph(g,"#ff8fab",0,0.16,0,0.46,0.44,0.46,0.6);            /* dome head */
@@ -1752,6 +1771,7 @@ octoFly=(function(){
   g.userData.tents=tents;
   g.visible=false;scene.add(g);return g;
 })();
+yield;
 boomFlash=(function(){
   var m=new THREE.Mesh(new THREE.SphereGeometry(1,20,14),
     new THREE.MeshBasicMaterial({color:0xffb703,transparent:true,opacity:0,depthWrite:false}));
@@ -1759,7 +1779,7 @@ boomFlash=(function(){
 })();
 /* green fart puffs + falling feathers */
 puffPool=[];
-(function(){
+{
   var geo=new THREE.SphereGeometry(1,14,11);
   var cols=[0x8fe388,0x6fce62,0xb5ec9e];
   for(var i=0;i<50;i++){
@@ -1767,8 +1787,9 @@ puffPool=[];
       color:cols[i%3],roughness:1,transparent:true,opacity:0}));
     m.visible=false;scene.add(m);
     puffPool.push({m:m,t:0,life:0,vx:0,vy:0,s0:0.3});
+    if(i%25===24)yield;
   }
-})();
+}
 spawnPuff=function(x,y,z,color,vx,vy,big){
   for(var i=0;i<puffPool.length;i++){
     var p=puffPool[i];if(p.life>0)continue;
@@ -1782,15 +1803,16 @@ spawnPuff=function(x,y,z,color,vx,vy,big){
   }
 };
 featherPool=[];
-(function(){
+{
   var geo=new THREE.SphereGeometry(1,12,9);
   for(var i=0;i<40;i++){
     var m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({
       color:0xffffff,roughness:0.9,transparent:true,opacity:0}));
     m.visible=false;scene.add(m);
     featherPool.push({m:m,t:0,life:0,seed:Math.random()*10});
+    if(i%20===19)yield;
   }
-})();
+}
 spawnFeather=function(x,y,z){
   for(var i=0;i<featherPool.length;i++){
     var f=featherPool[i];if(f.life>0)continue;
@@ -1802,7 +1824,7 @@ spawnFeather=function(x,y,z){
 
 /* ---- dust balls (big beige puffs like the reference) + speed lines + confetti ---- */
 dustBalls=[];
-(function(){
+{
   var geo=new THREE.SphereGeometry(1,14,11);
   var cols=[0xf2d7b6,0xeccd9f,0xf7e3c2,0xe8c898];
   for(var i=0;i<120;i++){
@@ -1810,8 +1832,9 @@ dustBalls=[];
       color:cols[i%4],roughness:1,transparent:true,opacity:0}));
     m.visible=false;scene.add(m);
     dustBalls.push({m:m,t:0,life:0,vx:0,vy:0,grow:0,s0:0.4});
+    if(i%40===39)yield;
   }
-})();
+}
 spawnDust=function(x,y,z,n,big){
   var made=0;
   for(var i=0;i<dustBalls.length&&made<n;i++){
@@ -1826,27 +1849,28 @@ spawnDust=function(x,y,z,n,big){
   }
 };
 speedLines=[];
-(function(){
+{
   var geo=new THREE.PlaneGeometry(1,1);
   for(var i=0;i<70;i++){
     var m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({
       color:0xffffff,transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide}));
     m.visible=false;m.renderOrder=4;scene.add(m);
     speedLines.push({m:m,t:0,life:0});
+    if(i%35===34)yield;
   }
-})();
+}
 spawnSpeedLine=function(x,y,z,big){
   for(var i=0;i<speedLines.length;i++){
     var s=speedLines[i];if(s.life>0)continue;
     s.life=0.26+Math.random()*0.14;s.t=0;
     s.m.position.set(x-Math.random()*0.6,y+Math.random()*0.8,z+(Math.random()-0.5)*0.4);
-    s.m.scale.set((big?2.0:1.1)+Math.random()*(big?1.8:1.1),0.045+Math.random()*0.035,1);
+    s.m.scale.set((big?2.8:1.1)+Math.random()*(big?2.6:1.1),0.045+Math.random()*0.035,1);
     s.m.material.opacity=0.9;s.m.visible=true;return;
   }
 };
 /* exhaust sparks: bright streaks spat backwards out of the twin pipes */
 sparkPool=[];
-(function(){
+{
   var geo=new THREE.BoxGeometry(1,1,1);
   var cols=[0xffd23f,0xffa200,0xff7b00,0xfff3b0,0x9fdcff];
   for(var i=0;i<170;i++){
@@ -1855,31 +1879,33 @@ sparkPool=[];
       blending:THREE.AdditiveBlending,depthWrite:false}));
     m.visible=false;m.renderOrder=6;scene.add(m);
     sparkPool.push({m:m,t:0,life:0,vx:0,vy:0,vz:0,len:0.4});
+    if(i%50===49)yield;
   }
-})();
+}
 spawnSpark=function(x,y,z,carSpeed){
   for(var i=0;i<sparkPool.length;i++){
     var p=sparkPool[i];if(p.life>0)continue;
-    p.life=0.26+Math.random()*0.30;p.t=0;
-    p.vx=carSpeed-(13+Math.random()*11);       /* trails behind the car */
-    p.vy=(Math.random()-0.35)*2.4;
-    p.vz=(Math.random()-0.5)*2.6;
-    p.len=0.30+Math.random()*0.38;
+    p.life=0.30+Math.random()*0.35;p.t=0;
+    p.vx=carSpeed-(20+Math.random()*16);       /* trails behind the car */
+    p.vy=(Math.random()-0.35)*3.0;
+    p.vz=(Math.random()-0.5)*3.2;
+    p.len=0.45+Math.random()*0.55;
     p.m.position.set(x,y+(Math.random()-0.5)*0.10,z+(Math.random()-0.5)*0.10);
     p.m.scale.set(p.len,0.040,0.040);
     p.m.material.opacity=1;p.m.visible=true;return;
   }
 };
 confetti=[];
-(function(){
+{
   var cols=[0xff5470,0xffd23f,0x54e0ff,0x7ed491,0xff9f2e,0xc77dff];
   var geo=new THREE.BoxGeometry(0.16,0.02,0.10);
   for(var i=0;i<150;i++){
     var m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:cols[i%6],roughness:0.5,side:THREE.DoubleSide}));
     m.visible=false;scene.add(m);
     confetti.push({m:m,vx:0,vy:0,vz:0,rx:0,rz:0,active:false});
+    if(i%50===49)yield;
   }
-})();
+}
 spawnConfetti=function(x){
   confetti.forEach(function(p){
     p.active=true;p.m.visible=true;
@@ -1890,7 +1916,127 @@ spawnConfetti=function(x){
 };
 
 lastW=0;fit();
+yield;
+
+/* ---- warm-up: compile every shader program and upload every texture
+   and buffer NOW, in slices, so the first race frame is just a frame.
+   The car (with its exhaust point light, which changes the light count
+   and would otherwise recompile every material when it appears), the
+   badges, icons and one of each particle pool are shown for the warm
+   renders, and the camera renders once from several points along the
+   course so far-away scenery is uploaded too. The canvas sits under
+   the opaque select screen, so none of this is visible. ---- */
+var warmTex=[];
+scene.traverse(function(o){
+  var mats=Array.isArray(o.material)?o.material:(o.material?[o.material]:[]);
+  mats.forEach(function(mt){
+    if(mt.map&&warmTex.indexOf(mt.map)<0)warmTex.push(mt.map);
+  });
+});
+for(var wi=0;wi<warmTex.length;wi++){
+  try{renderer.initTexture(warmTex[wi]);}catch(e){}
+  if(wi%6===5)yield;
 }
+/* warm renders run at half resolution: shader compilation and buffer /
+   texture upload are resolution-independent, fragment cost is not */
+renderer.setPixelRatio(0.5);
+renderer.setSize(W,H);
+var warmDist=(W<H?30:21);
+var warmX=[2,2,34,66,98,130,TRACK+2];
+for(var wx=0;wx<warmX.length;wx++){
+  if(wx===1){
+    /* second pass shows everything the race can show — car (its exhaust
+       point light changes the light count and would otherwise recompile
+       every material mid-countdown), badges, icons, event props and one
+       of each particle pool — so their programs compile here too */
+    badgeSprites.forEach(function(sp,i){
+      sp.visible=true;setBadge(i,i+1);
+      sp.position.set(0.72,badgeY(ANIMALS[i].id),slotZ(i,8));
+      badgeRings[i].visible=true;
+      badgeRings[i].position.set(0,0.05,slotZ(i,8));
+      iconSprites[i].material.map=iconTex.burst;
+      iconSprites[i].material.needsUpdate=true;
+      iconSprites[i].visible=true;
+      iconSprites[i].position.set(0.85,badgeY(ANIMALS[i].id)+0.55,slotZ(i,8));
+    });
+    car3d.group.visible=true;
+    car3d.group.position.set(0,0,slotZ(0,8));
+    funnyProps.forEach(function(fp){
+      fp.rocket.visible=true;fp.bee.visible=true;
+      fp.spring.visible=true;fp.soot.visible=true;
+      fp.wings.forEach(function(w){w.visible=true;});
+    });
+    bananaFly.visible=true;bananaPeel.visible=true;
+    durianFly.visible=true;bombFly.visible=true;octoFly.visible=true;
+    boomFlash.visible=true;boomFlash.material.opacity=0;
+    [dustBalls[0],speedLines[0],sparkPool[0],puffPool[0],featherPool[0],confetti[0]]
+      .forEach(function(p){if(p)p.m.visible=true;});
+  }
+  var tx=warmX[wx];
+  camera.position.set(
+    tx-Math.sin(CAM_PHI0)*Math.cos(CAM_EL0)*warmDist,
+    Math.sin(CAM_EL0)*warmDist,
+    CAM_TZ0+Math.cos(CAM_PHI0)*Math.cos(CAM_EL0)*warmDist);
+  camera.lookAt(tx,0,CAM_TZ0);
+  sun.target.position.set(tx+2,0,CAM_TZ0);
+  sun.position.set(tx+2-9,16,CAM_TZ0+11);
+  renderer.render(scene,camera);
+  yield;
+}
+/* back to the resting state startRace expects, at full resolution */
+badgeSprites.forEach(function(sp){sp.visible=false;});
+badgeRings.forEach(function(r){r.visible=false;});
+iconSprites.forEach(function(sp){sp.visible=false;});
+car3d.group.visible=false;
+funnyProps.forEach(function(fp){
+  fp.rocket.visible=false;fp.bee.visible=false;
+  fp.spring.visible=false;fp.soot.visible=false;
+  fp.wings.forEach(function(w){w.visible=false;});
+});
+bananaFly.visible=false;bananaPeel.visible=false;
+durianFly.visible=false;bombFly.visible=false;octoFly.visible=false;
+boomFlash.visible=false;
+[dustBalls[0],speedLines[0],sparkPool[0],puffPool[0],featherPool[0],confetti[0]]
+  .forEach(function(p){if(p)p.m.visible=false;});
+renderer.setPixelRatio(Math.min(1.75,window.devicePixelRatio||1));
+lastW=0;fit();
+}
+
+/* ---- sliced prewarm driver ---- */
+var raceBuildGen=null,raceBuildScheduled=false,pendingStart=false;
+function pumpRaceBuild(budgetMs){
+  if(raceReady)return true;
+  if(!raceBuildGen)raceBuildGen=buildRaceStages();
+  var t0=performance.now();
+  /* do-while: a slice always advances at least one stage, even on a
+     device so slow that the clock jumps past the budget between calls */
+  do{
+    if(raceBuildGen.next().done){
+      raceReady=true;raceBuildGen=null;fit(true);break;
+    }
+  }while(performance.now()-t0<budgetMs);
+  if(raceReady&&pendingStart){
+    pendingStart=false;
+    startRace();
+  }
+  return raceReady;
+}
+function scheduleRaceBuild(){
+  if(raceReady||raceBuildScheduled)return;
+  raceBuildScheduled=true;
+  var step=function(){
+    raceBuildScheduled=false;
+    if(raceReady)return;
+    pumpRaceBuild(pendingStart?24:10);
+    if(!raceReady)scheduleRaceBuild();
+  };
+  /* chained timers: slices run back-to-back with event-loop yields
+     between them, so input and paint always interleave and the build
+     finishes in about its own CPU time instead of starving behind
+     the select-screen animation */
+  setTimeout(step,0);
+}
+
 /* ================= UI / state ================= */
 var selectedArr=[];                 /* animal indices in pick order -> 1號,2號,... */
 function pickNum(i){var k=selectedArr.indexOf(i);return k<0?0:k+1;}
@@ -1900,7 +2046,8 @@ var cheatArmed=false,cheatCarIndex=-1,moonTaps=0;
 function racerName(r){return r.isCar?"汽車":ANIMALS[r.i].name;}
 function racerId(r){return r.isCar?"car":ANIMALS[r.i].id;}
 var state="select"; /* select | countdown | race | result */
-var racers=[],raceT=0,countStart=0,countShown=-1,finishOrder=[];
+var racers=[],raceT=0,countT=0,countShown=-1,finishOrder=[];
+var countEl=document.getElementById("count");
 var eventPlan=[],bananaState=null,attackState=null,lastEventActor=-1;
 var camTX=2,camDist=19;
 /* Camera orientation: phi = azimuth swung from the +Z side toward behind
@@ -1949,6 +2096,7 @@ ANIMALS.forEach(function(a,i){
   cardCanvases.push(b.querySelector("canvas"));
 });
 function pick(i){
+  if(pendingStart)return;
   audio();
   if(i===cheatCarIndex){
     /* tapping the car undoes it: back to the original animal, deselected
@@ -1972,7 +2120,7 @@ function pick(i){
    pointerdown covers mouse and touch, one count per tap. */
 document.getElementById("moonHit").addEventListener("pointerdown",function(e){
   if(e.isPrimary===false||e.button>0)return;
-  if(state!=="select"||cheatArmed||cheatCarIndex>=0)return;
+  if(state!=="select"||pendingStart||cheatArmed||cheatCarIndex>=0)return;
   moonTaps++;
   if(moonTaps>=5){moonTaps=0;cheatArmed=true;}
 });
@@ -2004,8 +2152,22 @@ function show(id){
 
 /* ================= race flow ================= */
 function startRace(){
-  if(selectedArr.length<2)return;
-  audio();initRace();
+  if(selectedArr.length<2||pendingStart)return;
+  audio();
+  if(!raceReady){
+    /* prewarm still running (very fast tap after load): queue the start
+       instead of freezing on a synchronous build. The select screen
+       keeps animating and the race begins the moment it is ready. */
+    pendingStart=true;
+    var sb=document.getElementById("startBtn");
+    sb.disabled=true;sb.textContent="準備中…";
+    scheduleRaceBuild();
+    return;
+  }
+  fit(true);   /* aspect/size in sync before the first race frame;
+                  no-op when nothing changed, so START stays instant */
+  var startBtnEl=document.getElementById("startBtn");
+  startBtnEl.disabled=false;startBtnEl.textContent="START";
   var n=selectedArr.length;
   var carIndex=cheatCarIndex;        /* secret is one-shot: consumed by this race,
                                         so 再跑一場 that number is its animal again */
@@ -2017,19 +2179,19 @@ function startRace(){
     carThumb.getContext("2d").drawImage(cardCanvases[carIndex],0,0);
   }
   racers=selectedArr.map(function(ai,slot){
-    return {i:ai,slot:slot,isCar:ai===carIndex,z:slotZ(slot,n),pos:0,speed:0,base:9.9+Math.random()*0.7,phase:Math.random()*6,
+    return {i:ai,slot:slot,isCar:ai===carIndex,z:slotZ(slot,n),pos:0,speed:0,base:(9.9+Math.random()*0.7)*1.2,phase:Math.random()*6,
       stumble:0,burst:0,burstPow:1.38,tired:0,nextEvent:1.0+Math.random()*1.8,
-      finished:false,time:0,wob:Math.random()*10,skill:(Math.random()-0.5)*0.7,
-      iconT:0,iconType:"",effect:"",effectT:0,effectDur:0,slipT:0,slipDur:0,fxT:0,debuff:"",debuffT:0,debuffDur:0};
+      finished:false,time:0,wob:Math.random()*10,skill:(Math.random()-0.5)*0.84,
+      iconT:0,iconType:"",effect:"",effectT:0,effectDur:0,effectMult:1,slipT:0,slipDur:0,fxT:0,debuff:"",debuffT:0,debuffDur:0};
   });
   /* random funny events: 0-4 per race, not guaranteed, with cooldown spacing */
   eventPlan=[];bananaState=null;attackState=null;lastEventActor=-1;
   var roll=Math.random();
   var evCount=roll<0.15?0:roll<0.40?1:roll<0.70?2:roll<0.90?3:4;
-  var evT=1.6+Math.random()*1.8;
-  for(var e=0;e<evCount&&evT<11.8;e++){
+  var evT=1.4+Math.random()*1.6;
+  for(var e=0;e<evCount&&evT<9.6;e++){
     eventPlan.push(evT);
-    evT+=2.2+Math.random()*1.8;
+    evT+=1.9+Math.random()*1.5;
   }
   finishOrder=[];raceT=0;countShown=-1;camTX=2;camDist=19;
   camPhi=CAM_PHI0;camEl=CAM_EL0;camTZ=CAM_TZ0;
@@ -2064,7 +2226,11 @@ function startRace(){
     badgeRings[i].visible=num>0;
     iconSprites[i].visible=false;
   });
-  state="countdown";countStart=performance.now();
+  /* countdown runs on accumulated frame time (dt is clamped in the
+     loop), never wall-clock: a dropped frame or a hiccup can stretch
+     a number slightly but can never skip 3, 2, 1 or RUN! */
+  state="countdown";countT=0;
+  countEl.textContent="3";countEl.style.color="#ffffff";
   show("raceUI");buildProgress();buildLiveRank();
 }
 /* ---- random funny events ---- */
@@ -2151,7 +2317,7 @@ function triggerFunnyEvent(){
     return 1+Math.max(0,leader.pos-r.pos)*0.38;
   });
   lastEventActor=r2.i;
-  r2.effect=ev.id;r2.effectDur=ev.dur;r2.effectT=ev.dur;r2.fxT=0;
+  r2.effect=ev.id;r2.effectDur=ev.dur;r2.effectT=ev.dur;r2.effectMult=ev.mult;r2.fxT=0;
   r2.burst=0;r2.tired=0;
   var fp=funnyProps[r2.i];
   if(ev.id==="rocket")fp.rocket.visible=true;
@@ -2329,14 +2495,17 @@ document.getElementById("reselectBtn").addEventListener("click",function(){
   cheatCarIndex=-1;cheatArmed=false;moonTaps=0;
   state="select";show("select");refreshSelect();
 });
+var dotEls={};
 function buildProgress(){
   var p=document.getElementById("progress");
   p.querySelectorAll("i").forEach(function(e){e.remove();});
+  dotEls={};
   racers.forEach(function(r){
     var d=document.createElement("i");
     d.style.background=r.isCar?"#e63946":ANIMALS[r.i].dot;d.id="dot"+r.i;d.style.left="0%";
     if(pickNum(r.i)>0){d.style.boxShadow="0 0 0 2.5px #ffd23f,0 2px 5px #0009";d.style.zIndex=2;}
     p.appendChild(d);
+    dotEls[r.i]=d;
   });
 }
 /* finished racers keep their finish order at the top (the car stays 1st
@@ -2383,12 +2552,17 @@ function stepRace(dt){
   raceT+=dt;
   while(eventPlan.length&&raceT>=eventPlan[0]){
     eventPlan.shift();
-    if(raceT>1.1&&raceT<12.6)triggerFunnyEvent();
+    if(raceT>1.1&&raceT<10.4)triggerFunnyEvent();
   }
   stepBanana(dt);
   stepAttack(dt);
-  var s=sortedRacers().filter(function(r){return !r.isCar;});
-  var leader=s[0].pos,last=s[s.length-1].pos,mid=(leader+last)/2;
+  var leader=-1e9,last=1e9;
+  racers.forEach(function(r){
+    if(r.isCar)return;
+    if(r.pos>leader)leader=r.pos;
+    if(r.pos<last)last=r.pos;
+  });
+  var mid=(leader+last)/2;
   racers.forEach(function(r){
     if(r.finished){
       if(r.isCar){
@@ -2397,10 +2571,10 @@ function stepRace(dt){
            speed, then sits there smoking gently and bouncing while the
            animals race on toward it */
         if(r.speed>0){
-          r.speed=Math.max(0,r.speed-60*dt);
+          r.speed=Math.max(0,r.speed-235*dt);   /* cartoon slam-brake from ~49 u/s */
           r.pos=Math.min(CAR_STOP_X,r.pos+r.speed*dt);
           if(r.pos>=CAR_STOP_X)r.speed=0;
-          if(r.speed>3&&Math.random()<dt*22)
+          if(r.speed>3&&Math.random()<dt*34)
             spawnDust(r.pos+(Math.random()<0.5?0.7:-0.7),0.18,
               r.z+(Math.random()<0.5?0.55:-0.55),1,true);
           if(Math.random()<dt*9)
@@ -2411,34 +2585,35 @@ function stepRace(dt){
           spawnPuff(r.pos-1.5,0.38,r.z+(Math.random()<0.5?0.34:-0.34),
             0xdfe7ef,-0.6,0.9);
         }
-        r.phase+=dt*(1+r.speed*1.05);
+        r.phase+=dt*(1+r.speed*1.25);
         return;
       }
       r.pos+=r.speed*dt;r.speed*=Math.pow(0.32,dt);r.phase+=dt*9;return;
     }
     if(r.isCar){
-      /* absurdly fast: launches clear of the pack and crosses in ~7s
-         (cruise ~24 units/s over the 158-unit track, simulated median
-         7.0s, range 6.9-7.2s); never stumbles, tires, or takes events */
-      var cv=(24.0+r.skill*1.2)*Math.min(1,0.18+raceT*1.15);
-      if(r.pos>TRACK-30)cv*=1.06;              /* final surge to the line */
-      r.speed+=(cv-r.speed)*Math.min(1,dt*4.2);
+      /* absurdly fast: explodes off the line and crosses in 3-4s
+         (cruise ~47 units/s over the 158-unit track, Monte-Carlo
+         median 3.52s, range 3.45-3.57s); never stumbles, tires,
+         or takes events, so it always wins untouched */
+      var cv=(47.0+r.skill*2.0)*Math.min(1,0.65+raceT*1.8);
+      if(r.pos>TRACK-30)cv*=1.04;              /* final surge to the line */
+      r.speed+=(cv-r.speed)*Math.min(1,dt*7.0);
       r.pos+=r.speed*dt;
-      r.phase+=dt*(2+r.speed*1.05);
+      r.phase+=dt*(2+r.speed*1.25);
       /* exhaust: sparks spat from both pipes + faint smoke */
       if(r.speed>6){
-        var nSpark=2+(Math.random()<0.7?1:0);
+        var nSpark=3+(Math.random()<0.8?1:0);
         for(var sk=0;sk<nSpark;sk++)
           spawnSpark(r.pos-1.35,0.32,r.z+(sk%2?0.34:-0.34),r.speed);
-        if(Math.random()<dt*5)
-          spawnPuff(r.pos-1.6,0.36,r.z+(Math.random()<0.5?0.34:-0.34),
-            0xcfd8e3,r.speed-9,0.7);
+        if(Math.random()<dt*8)
+          spawnPuff(r.pos-1.9,0.36,r.z+(Math.random()<0.5?0.34:-0.34),
+            0xcfd8e3,r.speed-16,0.7);
       }
-      if(r.speed>8&&Math.random()<dt*7)spawnDust(r.pos-1.1,0.22,r.z,1,true);
+      if(r.speed>8&&Math.random()<dt*14)spawnDust(r.pos-1.4,0.22,r.z,1,true);
       /* white speed lines streaming past the bodywork */
-      if(r.speed>9&&Math.random()<dt*40)
-        spawnSpeedLine(r.pos-0.4-Math.random()*1.6,0.25+Math.random()*1.45,
-          r.z+(Math.random()<0.5?-1:1)*(0.78+Math.random()*0.55),true);
+      if(r.speed>9&&Math.random()<dt*75)
+        spawnSpeedLine(r.pos-0.4-Math.random()*2.4,0.25+Math.random()*1.45,
+          r.z+(Math.random()<0.5?-1:1)*(0.78+Math.random()*0.65),true);
       if(r.pos>=TRACK){
         r.finished=true;r.time=raceT;finishOrder.push(r);
         spawnDust(r.pos,0.3,r.z,7,true);
@@ -2492,16 +2667,13 @@ function stepRace(dt){
         r.effect="";
       }
     }
-    var v=r.base+r.skill+Math.sin(raceT*1.6+r.wob)*1.35+Math.sin(raceT*4.1+r.wob*2)*0.6;
+    var v=r.base+r.skill+Math.sin(raceT*1.6+r.wob)*1.62+Math.sin(raceT*4.1+r.wob*2)*0.72;
     v+=(mid-r.pos)*(r.pos>TRACK-18?0.05:0.20);
     if(r.pos>TRACK-20)v*=1.10;                    /* 最後全員衝刺 */
     if(r.burst>0)v*=r.burstPow;
     if(r.tired>0)v*=0.74;
     if(r.stumble>0)v*=0.25;
-    if(r.effectT>0){
-      var evDef=FUNNY.find(function(e){return e.id===r.effect;});
-      if(evDef)v*=evDef.mult;
-    }
+    if(r.effectT>0)v*=r.effectMult;
     if(r.slipT>0)v*=0.22;
     if(r.debuffT>0)v*=(DEBUFF_MULT[r.debuff]||0.4);
     v*=Math.min(1,raceT*1.5);
@@ -2512,7 +2684,7 @@ function stepRace(dt){
       spawnDust(r.pos-0.85,0.28,r.z,1,r.burst>0);
     if(r.burst>0&&Math.random()<dt*26)
       spawnSpeedLine(r.pos-0.9,0.55,r.z);
-    else if(r.speed>11.5&&Math.random()<dt*7)
+    else if(r.speed>13.8&&Math.random()<dt*7)
       spawnSpeedLine(r.pos-0.9,0.55,r.z);
     if(r.pos>=TRACK&&!r.finished){
       r.finished=true;r.time=raceT;finishOrder.push(r);
@@ -2522,7 +2694,7 @@ function stepRace(dt){
     }
   });
   racers.forEach(function(r){
-    var d=document.getElementById("dot"+r.i);
+    var d=dotEls[r.i];
     if(d)d.style.left=(Math.min(1,r.pos/TRACK)*100)+"%";
   });
   if((raceT*10|0)!==((raceT-dt)*10|0))updateLiveRank();
@@ -2554,10 +2726,19 @@ function showResult(){
 
 /* ================= resize (debounced, toolbar-jitter proof) ================= */
 var W=0,H=0,lastW=0,lastH=0,resizeTimer=null;
-function fit(){
-  if(!raceReady){W=window.innerWidth;H=window.innerHeight;return;}
+/* Canvas CSS size, drawing buffer and camera aspect must always agree,
+   or the picture is stretched/squeezed (aspect stuck at 1 squashed the
+   portrait view sideways and broke the car wide-shot fit in landscape).
+   So fit() applies as soon as the renderer/camera exist — including
+   during the sliced prewarm, whose final fit() runs before raceReady
+   flips — and is re-checked (forced) when the build completes and at
+   START. The identical-size early-out keeps those checks free: no
+   redundant setSize, no START hitch. */
+function fit(force){
   var w=window.innerWidth,h=window.innerHeight;
-  if(W>0&&Math.abs(w-lastW)<2&&Math.abs(h-lastH)<70)return;
+  if(!renderer||!camera){W=w;H=h;return;}
+  if(w===W&&h===H&&Math.abs(camera.aspect-w/h)<0.001)return;
+  if(!force&&W>0&&Math.abs(w-lastW)<2&&Math.abs(h-lastH)<70)return;
   lastW=w;lastH=h;W=w;H=h;
   renderer.setSize(w,h);
   camera.aspect=w/h;
@@ -2565,9 +2746,11 @@ function fit(){
   camera.updateProjectionMatrix();
 }
 window.addEventListener("resize",function(){clearTimeout(resizeTimer);resizeTimer=setTimeout(fit,120);});
-window.addEventListener("orientationchange",function(){lastW=0;setTimeout(fit,60);});
+window.addEventListener("orientationchange",function(){setTimeout(function(){fit(true);},60);});
 fit();
 
+function lerp(a,b,t){return a+(b-a)*t;}
+function smooth01(t){t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);}
 /* ================= main loop ================= */
 var lastT=performance.now(),portraitTick=0;
 function loop(now){
@@ -2577,15 +2760,16 @@ function loop(now){
     if(state==="select"){
       /* render each clay animal into its card */
       portraitTick++;
+      var portraitStride=raceReady?2:4;
       portraits.forEach(function(m0,i){
-        if((i+portraitTick)%2!==0)return;
+        if((i+portraitTick)%portraitStride!==0)return;
         var m=(i===cheatCarIndex)?carPortrait:m0;
         m.group.visible=true;
         var sel=pickNum(i)>0;
         var ph=now*0.011+i*1.35;
         poseAnimal(m,ph,sel?0.95:0.45,0);
         m.group.rotation.y=-0.5+Math.sin(now*0.0009+i)*0.16;
-        var fitMap={giraffe:[0.68,-0.32],duck:[0.92,-0.04],zebra:[0.94,-0.04],sheep:[0.94,-0.03],car:[0.94,-0.10]};
+        var fitMap={giraffe:[0.68,-0.32],duck:[0.92,-0.04],zebra:[0.86,-0.12],sheep:[0.94,-0.03],car:[0.94,-0.10]};
         var fm=fitMap[m.id]||[1,0];
         m.group.position.y=fm[1]+(sel?Math.abs(Math.sin(ph))*0.06:0);
         var s=(sel?1.07:1)*fm[0];m.group.scale.setScalar(s);
@@ -2595,11 +2779,16 @@ function loop(now){
         cx.drawImage(pRenderer.domElement,0,0);
         m.group.visible=false;
       });
+      /* drive the race-scene prewarm from the frame loop itself: timers
+         alone can starve behind the select animation on a slow device,
+         frames cannot. ~10ms a frame finishes it during select; a
+         queued START (pendingStart) builds harder until it can fire. */
+      if(!raceReady)pumpRaceBuild(pendingStart?28:10);
     }else{
       if(state==="countdown"){
-        var el=(now-countStart)/1000,step=Math.floor(el/0.75);
-        var countEl=document.getElementById("count");
-        if(step!==countShown&&step<=3){
+        countT+=dt;
+        var step=Math.min(3,Math.floor(countT/0.75));
+        if(step!==countShown){
           countShown=step;
           countEl.textContent=step<3?String(3-step):"RUN!";
           countEl.style.color=step<3?"#ffffff":"#a6ff4d";
@@ -2609,7 +2798,7 @@ function loop(now){
             racers.forEach(function(r){spawnDust(r.pos-0.7,0.28,r.z,4,true);});
           }
         }
-        if(el>=2.25){state="race";setTimeout(function(){countEl.textContent="";},520);}
+        if(countT>=2.25){state="race";setTimeout(function(){countEl.textContent="";},520);}
         racers.forEach(function(r){r.phase+=dt*5.2;});
       }else if(state==="race"){
         stepRace(dt);
@@ -2624,14 +2813,24 @@ function loop(now){
       /* sync 3D animals + badges + icons. Pack stats exclude the car:
          while it runs the camera chases it alone (see below), so the
          animals are never squeezed to dots by its huge lead */
-      var leader=-1e9,last=1e9;
-      var camPool=racers.filter(function(r){return !r.isCar&&!r.finished;});
-      if(camPool.length===0)camPool=racers.filter(function(r){return !r.isCar;});
-      if(camPool.length===0)camPool=racers;
-      camPool.forEach(function(r){
-        leader=Math.max(leader,r.pos);last=Math.min(last,r.pos);
+      var leader=-1e9,last=1e9,poolCount=0,carRacerNow=null;
+      racers.forEach(function(r){
+        if(r.isCar){carRacerNow=r;return;}
+        if(r.finished)return;
+        poolCount++;
+        if(r.pos>leader)leader=r.pos;
+        if(r.pos<last)last=r.pos;
       });
-      var carRacerNow=racers.find(function(r){return r.isCar;});
+      if(poolCount===0)racers.forEach(function(r){
+        if(r.isCar)return;
+        poolCount++;
+        if(r.pos>leader)leader=r.pos;
+        if(r.pos<last)last=r.pos;
+      });
+      if(poolCount===0)racers.forEach(function(r){
+        if(r.pos>leader)leader=r.pos;
+        if(r.pos<last)last=r.pos;
+      });
       racers.forEach(function(r){
         var m=r.isCar?car3d:racers3d[r.i],z=r.z;
         m.group.position.x=r.pos;
@@ -2642,7 +2841,7 @@ function loop(now){
           hop=r.isCar?Math.abs(Math.sin(now*0.02))*0.03
                      :Math.abs(Math.sin(now*0.011+r.i*1.3))*0.14;
         }else{
-          run=Math.min(1,r.speed/(r.isCar?16:11));
+          run=Math.min(1,r.speed/(r.isCar?30:13.2));
           if(r.finished)run=Math.max(0.08,r.speed/12);
           if(r.finished&&finishOrder[0]===r&&state==="result")
             hop=Math.abs(Math.sin(now*0.008))*0.24;
@@ -2655,13 +2854,13 @@ function loop(now){
           /* flames rev small on the grid, then roar with speed;
              they die down as the car rolls to a stop after the line */
           car3d.flameOn=true;
-          car3d.flameLevel=state==="countdown"?0.34
-            :Math.max(0,Math.min(1.12,r.speed/22));
+          car3d.flameLevel=state==="countdown"?0.42
+            :Math.max(0,Math.min(1.30,r.speed/36));
         }
         var tumble=r.stumble>0?Math.sin((0.85-r.stumble)*9)*0.5:0;
         var fp=funnyProps[r.i],pitch=r.burst>0?-0.07:(r.tired>0?0.05:0);
-        if(r.isCar&&state==="race"&&!r.finished)pitch=0.032; /* nose up under power */
-        if(r.isCar&&r.finished&&r.speed>2)pitch=-0.055;      /* nose dives braking */
+        if(r.isCar&&state==="race"&&!r.finished)pitch=0.05;  /* nose up under power */
+        if(r.isCar&&r.finished&&r.speed>2)pitch=-0.09;       /* nose dives braking */
         m.group.rotation.y=0;
         if(r.effectT>0){
           var prog=1-r.effectT/Math.max(0.01,r.effectDur);
@@ -2756,14 +2955,9 @@ function loop(now){
       var mid=(leader+last)/2,spread=Math.max(0,leader-last);
       var aspect=W/Math.max(1,H);
       var vfovTan=Math.tan(camera.fov*Math.PI/360),hfovTan=vfovTan*aspect;
-      function distFor(w){
-        return Math.max(aspect<1?25:20,(w/2)/Math.max(0.2,hfovTan));
-      }
       var packW=aspect<1?Math.min(24,15+spread*1.1):Math.min(42,26+spread*1.25);
       var packTX=Math.max(2,Math.min(TRACK+5,mid+packW*0.09));
-      var packDist=distFor(packW);
-      function lerp(a,b,t){return a+(b-a)*t;}
-      function smooth01(t){t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);}
+      var packDist=Math.max(aspect<1?25:20,(packW/2)/Math.max(0.2,hfovTan));
       /* wide-shot orientation by aspect: landscape stays near the normal
          side view (it has the width), portrait swings to phi 68deg /
          el 52deg so car-to-pack spans the tall diagonal */
@@ -2774,29 +2968,38 @@ function loop(now){
          pack right and down, clear of the ranking panel top-left */
       var wideTZ=lerp(-3.4,-0.6,narrow);
       if(carRacerNow&&state!=="result"&&camMode==="car"&&carRacerNow.finished){
-        camMode="hold";camHoldT=1.35;
+        camMode="hold";camHoldT=1.05;
       }
       if(state==="countdown"){
         camTX=packTX;camDist=packDist;
         camPhi=CAM_PHI0;camEl=CAM_EL0;camTZ=CAM_TZ0;
+        if(carRacerNow){
+          /* pre-swing partway toward the wide shot during the countdown,
+             so the frame is already opening up when the car launches */
+          camPhi=lerp(CAM_PHI0,widePhi,0.45);
+          camEl=lerp(CAM_EL0,wideEl,0.45);
+          camTZ=lerp(CAM_TZ0,wideTZ,0.45);
+          camDist=packDist*1.12;
+        }
       }else if(carRacerNow&&state!=="result"&&(camMode==="car"||camMode==="hold")){
         /* lead the car by its speed (or aim at its parking spot once it
            has crossed) so the frame is ready before it arrives */
         var carFitX=carRacerNow.finished?CAR_STOP_X
-          :Math.min(CAR_STOP_X,carRacerNow.pos+carRacerNow.speed*0.38);
+          :Math.min(CAR_STOP_X,carRacerNow.pos+carRacerNow.speed*0.55);
         var span=Math.max(0,carFitX-last);
-        var swing=smooth01((span-8)/26);
+        var swing=smooth01((span-6)/20);
         /* Centre biased toward the pack: it is nearer the swung-round
            camera, so it projects larger and wider than the distant car;
            a world-space midpoint would leave the car small in a corner
            with empty grass opposite. */
         var centreTX=(carFitX+last)/2-span*lerp(0.03,0.085,narrow);
-        /* tight tracking: the span grows ~14 units/s and a lazy lerp
-           would let the car slip out of frame */
-        camPhi+=(lerp(CAM_PHI0,widePhi,swing)-camPhi)*Math.min(1,dt*2.8);
-        camEl+=(lerp(CAM_EL0,wideEl,swing)-camEl)*Math.min(1,dt*2.8);
-        camTZ+=(lerp(CAM_TZ0,wideTZ,swing)-camTZ)*Math.min(1,dt*3.2);
-        camTX+=(lerp(packTX,centreTX,swing)-camTX)*Math.min(1,dt*5.5);
+        /* tight tracking: the span now grows ~35 units/s and a lazy
+           lerp would let the car slip out of frame, so every camera
+           channel reacts roughly twice as fast as the animals' shot */
+        camPhi+=(lerp(CAM_PHI0,widePhi,swing)-camPhi)*Math.min(1,dt*4.2);
+        camEl+=(lerp(CAM_EL0,wideEl,swing)-camEl)*Math.min(1,dt*4.2);
+        camTZ+=(lerp(CAM_TZ0,wideTZ,swing)-camTZ)*Math.min(1,dt*4.5);
+        camTX+=(lerp(packTX,centreTX,swing)-camTX)*Math.min(1,dt*7.5);
         /* Exact fit distance for the orientation/target actually in use:
            project every racer (ground and head height, padded for body,
            badge and flames) into camera space and solve the perspective
@@ -2804,21 +3007,22 @@ function loop(now){
            Portrait simply ends up much farther away — that is the point. */
         var sp=Math.sin(camPhi),cp=Math.cos(camPhi),
             se=Math.sin(camEl),ce=Math.cos(camEl);
-        var mx=aspect<1?0.90:0.91,my=aspect<1?0.88:0.89,pad=1.8;
+        var mx=aspect<1?0.90:0.91,my=aspect<1?0.88:0.89,pad=2.4;
         var fitDist=packDist;
         racers.forEach(function(r){
           var dx=(r.isCar?carFitX:r.pos)-camTX,dz=r.z-camTZ;
           var a=dx*cp+dz*sp;                 /* screen-right coord */
           var c=dx*sp*se-dz*cp*se;           /* screen-up coord (ground) */
           var d=-dx*sp*ce+dz*cp*ce;          /* toward camera */
-          [0,2.7].forEach(function(py){
+          for(var pyi=0;pyi<2;pyi++){
+            var py=pyi?2.7:0;
             fitDist=Math.max(fitDist,
               d+py*se+(Math.abs(a)+pad)/(mx*hfovTan),
               d+py*se+(Math.abs(c+py*ce)+pad)/(my*vfovTan));
-          });
+          }
         });
         /* zoom out fast enough to guarantee the frame, ease back in */
-        if(fitDist>camDist)camDist+=(fitDist-camDist)*Math.min(1,dt*11);
+        if(fitDist>camDist)camDist+=(fitDist-camDist)*Math.min(1,dt*16);
         else camDist+=(fitDist-camDist)*Math.min(1,dt*2.7);
         if(camMode==="hold"){
           camHoldT-=dt;
@@ -2890,7 +3094,7 @@ function loop(now){
         if(s.life<=0)return;
         s.t+=dt;
         if(s.t>=s.life){s.life=0;s.m.visible=false;return;}
-        s.m.position.x-=dt*13;
+        s.m.position.x-=dt*18;
         s.m.material.opacity=0.9*(1-s.t/s.life);
       });
       sparkPool.forEach(function(p){
@@ -2938,6 +3142,8 @@ function loop(now){
   }
 }
 requestAnimationFrame(loop);
+setTimeout(scheduleRaceBuild,400);
+
 </script>
 </body>
 </html>
