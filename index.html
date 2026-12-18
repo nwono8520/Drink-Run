@@ -406,6 +406,7 @@ function sstep(a,b,x){
   return t*t*(3-2*t);
 }
 var SPH_HI=new THREE.SphereGeometry(1,128,96);
+var SPH_XHI=new THREE.SphereGeometry(1,192,144);
 function painted(parent,geo,baseHex,fn,rough){
   var pos=geo.attributes.position,n=pos.count;
   var cols=new Float32Array(n*3);
@@ -420,8 +421,8 @@ function painted(parent,geo,baseHex,fn,rough){
     {vertexColors:true,roughness:rough||0.55,metalness:0}));
   m.castShadow=true;parent.add(m);return m;
 }
-function paintedSph(parent,baseHex,fn,x,y,z,sx,sy,sz,rough){
-  var m=painted(parent,SPH_HI.clone(),baseHex,fn,rough);
+function paintedSph(parent,baseHex,fn,x,y,z,sx,sy,sz,rough,hi){
+  var m=painted(parent,(hi?SPH_XHI:SPH_HI).clone(),baseHex,fn,rough);
   m.position.set(x,y,z);m.scale.set(sx,sy,sz);return m;
 }
 function paintedCapsule(parent,baseHex,fn,x,y,z,r,len,rz){
@@ -610,48 +611,132 @@ function capyBodyFn(){
     c.lerp(low,(1-sstep(-0.90,-0.10,y))*0.7);
   };
 }
-function raccoonMaskFn(darkHex){
-  var dark=new THREE.Color(darkHex);
+/* soft ellipsoid region in unit-sphere space, for painted face markings */
+function paintEll(x,y,z,cx,cy,cz,rx,ry,rz){
+  var dx=(x-cx)/rx,dy=(y-cy)/ry,dz=(z-cz)/rz;
+  return 1-sstep(0.80,1.04,Math.sqrt(dx*dx+dy*dy+dz*dz));
+}
+/* ---- tiger coat, from the reference cub ----------------------------------
+   Few bold black stripes, flat on the surface, every stripe tapering to a
+   point: crown stripes sweeping back, a 王 on the forehead, diagonal cheek
+   stripes, cream eye patches and muzzle, white chest and belly. */
+function tigerHeadFn(){
+  var dark=new THREE.Color("#2e2018"),cream=new THREE.Color("#fff6e8"),
+      deep=new THREE.Color("#f58a1f");
+  var crown=[[0,0.078],[0.40,0.070],[-0.40,0.070],[0.70,0.058],[-0.70,0.058]];
   return function(x,y,z,c){
-    var f=sstep(-0.58,-0.08,x)*sstep(-0.55,-0.24,y)*(1-sstep(0.44,0.74,y));
+    var az=Math.abs(z),f=0,i;
+    c.lerp(deep,sstep(0.25,0.95,y)*0.40);
+    /* cream eye patches + lower face, painted under the stripes */
+    f=Math.max(paintEll(x,y,az,0.52,0.08,0.42,0.55,0.54,0.44),
+               paintEll(x,y,z,0.42,-0.58,0,0.66,0.52,0.78));
+    if(f>0)c.lerp(cream,f*0.96);
+    f=0;
+    /* crown stripes: full width mid-skull, pointed at both ends */
+    var taper=0.22+0.78*Math.sin(Math.PI*Math.max(0,Math.min(1,(x+0.88)/1.48)));
+    for(i=0;i<crown.length;i++){
+      var w=crown[i][1]*taper;
+      f=Math.max(f,1-sstep(w-0.014,w+0.014,Math.abs(z-crown[i][0])));
+    }
+    f*=sstep(0.20,0.44,y);
+    /* forehead 王: two horizontal strokes + centre stem */
+    var wang=0;
+    wang=Math.max(wang,1-sstep(0.020,0.046,Math.abs(y-(0.72-0.22*az))));
+    wang=Math.max(wang,1-sstep(0.022,0.048,Math.abs(y-(0.55-0.20*az))));
+    wang*=1-sstep(0.15,0.30,az);
+    wang=Math.max(wang,(1-sstep(0.030,0.056,az))*
+      sstep(0.46,0.56,y)*(1-sstep(0.74,0.84,y)));
+    wang*=sstep(0.32,0.58,x)*0.88;
+    f=Math.max(f,wang);
+    /* diagonal cheek stripes, slanting down toward the jaw */
+    var cheek=0,t=x-0.52*y,bands=[-0.66,-0.38,-0.10];
+    for(i=0;i<bands.length;i++)
+      cheek=Math.max(cheek,1-sstep(0.022,0.092,Math.abs(t-bands[i])));
+    cheek*=sstep(0.52,0.78,az)*sstep(-0.42,-0.16,y)*
+      (1-sstep(0.22,0.46,y))*(1-sstep(0.02,0.28,x));
+    f=Math.max(f,cheek);
     if(f>0)c.lerp(dark,f);
   };
 }
-function tigerHeadFn(darkHex){
-  var dark=new THREE.Color(darkHex),bands=[-0.45,-0.22,0,0.22,0.45];
+function tigerBodyFn(){
+  var dark=new THREE.Color("#2e2018"),cream=new THREE.Color("#fff6e8"),
+      deep=new THREE.Color("#f58a1f");
+  var bands=[-0.80,-0.52,-0.24,0.04,0.32];
   return function(x,y,z,c){
+    c.lerp(deep,sstep(0.30,1.0,y)*0.45);
     var f=0;
-    for(var i=0;i<bands.length;i++)
-      f=Math.max(f,1-sstep(0.035,0.075,Math.abs(z-bands[i])));
-    f*=sstep(0.18,0.52,y)*sstep(-0.85,-0.35,x);
+    for(var i=0;i<bands.length;i++){
+      var w=0.072*(0.26+0.74*sstep(-0.68,0.28,y)); /* taper to the belly */
+      f=Math.max(f,1-sstep(w-0.014,w+0.014,Math.abs(x-bands[i])));
+    }
+    f*=(1-sstep(0.48,0.74,x))*sstep(-0.78,-0.45,y);
+    if(f>0)c.lerp(dark,f);
+    /* white belly and chest painted over the stripe tips */
+    var bf=Math.max(sstep(-0.02,-0.52,y),
+      sstep(0.30,0.82,x)*sstep(0.42,-0.10,y));
+    if(bf>0)c.lerp(cream,bf*0.97);
+  };
+}
+/* leg rings: two bold bands above the white paw */
+function tigerLegFn(single){
+  var dark=new THREE.Color("#2e2018");
+  return function(x,y,z,c){
+    var f=1-sstep(0.018,0.042,Math.abs(y-0.07));
+    if(!single)f=Math.max(f,1-sstep(0.016,0.038,Math.abs(y+0.07)));
+    f*=sstep(-0.20,-0.13,y);
     if(f>0)c.lerp(dark,f);
   };
 }
-/* smooth tube tail with painted rings (no segmented spheres) */
-function paintedTail(parent,points,radius,baseHex,fn,tipHex){
-  var curve=new THREE.CatmullRomCurve3(points.map(function(p){
-    return new THREE.Vector3(p[0],p[1],p[2]);
-  }));
-  painted(parent,new THREE.TubeGeometry(curve,40,radius,20,false),baseHex,fn,0.75);
-  var tip=points[points.length-1],start=points[0];
-  sph(parent,tipHex,tip[0],tip[1],tip[2],radius,radius,radius,0.75);
-  sph(parent,baseHex,start[0],start[1],start[2],radius,radius,radius,0.75);
-}
-function raccoonTailFn(darkHex){
-  var dark=new THREE.Color(darkHex),bands=[0.14,0.34,0.54];
+function tigerThighFn(){
+  var dark=new THREE.Color("#2e2018");
   return function(x,y,z,c){
-    var t=-x,f=sstep(0.58,0.67,t);
-    for(var i=0;i<bands.length;i++)
-      f=Math.max(f,1-sstep(0.055,0.095,Math.abs(t-bands[i])));
+    var f=0,bands=[-0.48,0.02];
+    for(var i=0;i<bands.length;i++){
+      var w=0.11*(0.35+0.65*sstep(-0.7,0.3,y));
+      f=Math.max(f,1-sstep(w-0.02,w+0.02,Math.abs(x-bands[i])));
+    }
+    f*=sstep(-0.85,-0.45,y);
     if(f>0)c.lerp(dark,f);
+    var bf=sstep(-0.25,-0.80,y);
+    if(bf>0)c.lerp(new THREE.Color("#fff6e8"),bf*0.9);
   };
 }
-function tigerTailFn(darkHex){
-  var dark=new THREE.Color(darkHex);
+/* ---- raccoon coat, option A (chibi big-head) ------------------------------
+   Mid-grey head, two separate deep blue-grey mask patches (grey bridge
+   left between them) tapering to cheek points, two thick cream brow arcs
+   sweeping down toward the cheeks, wide cream muzzle. Contrast is pushed
+   hard so the face still reads at race size. All flat paint. */
+function raccoonHeadFn(){
+  var top=new THREE.Color("#878e99"),low=new THREE.Color("#a6adb7"),
+      mask=new THREE.Color("#35424f"),cream=new THREE.Color("#f7f1e3");
   return function(x,y,z,c){
-    var s=-x+y*0.7;
-    var f=Math.max(sstep(0.74,0.84,s),1-sstep(0.025,0.06,Math.abs(s-0.60)));
-    if(f>0)c.lerp(dark,f);
+    var az=Math.abs(z);
+    c.lerp(top,sstep(0.10,0.95,y)*0.55);
+    c.lerp(low,sstep(-0.10,-0.80,y)*0.45);
+    /* wide cream muzzle + chin, painted first so the mask overlaps it */
+    var f=paintEll(x,y,z,0.52,-0.52,0,0.64,0.50,0.76);
+    if(f>0)c.lerp(cream,f*0.98);
+    /* mask patches: one per eye, grey bridge between, cheek point outside */
+    f=Math.max(paintEll(x,y,az,0.52,-0.03,0.48,0.60,0.50,0.40),
+               paintEll(x,y,az,0.16,-0.08,0.80,0.44,0.21,0.35));
+    if(f>0)c.lerp(mask,f);
+    /* thick cream brow arcs: high over the inner eye, sweeping down and
+       tapering to a point at the cheek */
+    var yb=0.44+0.18*sstep(0.18,0.48,az)-0.50*sstep(0.48,1.0,az);
+    var w=0.10*sstep(0.14,0.36,az)*(1-0.55*sstep(0.72,1.0,az));
+    f=(1-sstep(w-0.018,w+0.018,Math.abs(y-yb)))*sstep(-0.28,0.18,x)*sstep(0.12,0.30,az);
+    if(f>0)c.lerp(cream,f*0.98);
+  };
+}
+function raccoonBodyFn(){
+  var top=new THREE.Color("#7d848f"),side=new THREE.Color("#98a0aa"),
+      belly=new THREE.Color("#f3ecdc");
+  return function(x,y,z,c){
+    c.lerp(top,sstep(0.15,0.95,y)*0.55);
+    c.lerp(side,sstep(0.35,-0.35,y)*0.40);
+    var bf=Math.max(sstep(-0.05,-0.55,y)*0.95,
+      sstep(0.25,0.78,x)*sstep(0.48,-0.02,y));
+    if(bf>0)c.lerp(belly,bf*0.97);
   };
 }
 function eye(parent,x,y,z,r){
@@ -780,9 +865,318 @@ function buildDuck(){
   return {group:root,body:body,head:head,legs:legs,feet:feet,tail:tail,ears:[],
     wings:wings,headProp:headProp,headPropY:headProp.position.y,bodyY:bodyY,id:"duck"};
 }
+/* ---- shared pieces for the rebuilt tiger / raccoon -----------------------
+   Soft pointed fluff tuft (lathe teardrop, root at origin, tip along dir),
+   a tail tube whose radius swells and tapers along its curve with rings
+   painted by arc length, and a big layered clay eye. */
+function paintedCapsuleHi(parent,baseHex,fn,x,y,z,r,len){
+  var pts=[],i,phi;
+  for(i=0;i<=10;i++){phi=-Math.PI/2+i/10*Math.PI/2;
+    pts.push(new THREE.Vector2(Math.max(0.001,r*Math.cos(phi)),-len/2+r*Math.sin(phi)));}
+  for(i=1;i<14;i++)pts.push(new THREE.Vector2(r,-len/2+len*i/14));
+  for(i=0;i<=10;i++){phi=i/10*Math.PI/2;
+    pts.push(new THREE.Vector2(Math.max(0.001,r*Math.cos(phi)),len/2+r*Math.sin(phi)));}
+  var m=painted(parent,new THREE.LatheGeometry(pts,64),baseHex,fn,0.8);
+  m.position.set(x,y,z);return m;
+}
+function fluffTuft(parent,color,x,y,z,len,rad,dir,flat,rough){
+  var prof=[[0.01,0],[0.70,0.05],[0.97,0.20],[1,0.40],[0.84,0.64],
+            [0.54,0.84],[0.21,0.97],[0.01,1.03]];
+  var pts=prof.map(function(p){return new THREE.Vector2(p[0]*rad,p[1]*len);});
+  var m=new THREE.Mesh(new THREE.LatheGeometry(pts,36),mat(color,rough||0.95));
+  m.position.set(x,y,z);
+  m.scale.set(1,1,flat||1);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),
+    new THREE.Vector3(dir[0],dir[1],dir[2]).normalize());
+  m.castShadow=true;parent.add(m);return m;
+}
+function fluffyTail(parent,points,rRoot,rMid,rTip,baseHex,fn,tipHex){
+  var curve=new THREE.CatmullRomCurve3(points.map(function(p){
+    return new THREE.Vector3(p[0],p[1],p[2]);
+  }));
+  var tub=56,rad=22;
+  var geo=new THREE.TubeGeometry(curve,tub,1,rad,false);
+  var pos=geo.attributes.position,n=pos.count;
+  var cols=new Float32Array(n*3);
+  var base=new THREE.Color(baseHex),c=new THREE.Color();
+  var pt=new THREE.Vector3();
+  for(var i=0;i<n;i++){
+    var t=Math.min(tub,Math.floor(i/(rad+1)))/tub;
+    curve.getPoint(t,pt);
+    var s=t<0.45?t/0.45:(t-0.45)/0.55;
+    s=s*s*(3-2*s);
+    var r=t<0.45?rRoot+(rMid-rRoot)*s:rMid+(rTip-rMid)*s;
+    pos.setXYZ(i,pt.x+(pos.getX(i)-pt.x)*r,
+                 pt.y+(pos.getY(i)-pt.y)*r,
+                 pt.z+(pos.getZ(i)-pt.z)*r);
+    c.copy(base);fn(t,c);
+    cols[i*3]=c.r;cols[i*3+1]=c.g;cols[i*3+2]=c.b;
+  }
+  geo.setAttribute("color",new THREE.BufferAttribute(cols,3));
+  geo.computeVertexNormals();
+  var m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial(
+    {vertexColors:true,roughness:0.92,metalness:0}));
+  m.castShadow=true;parent.add(m);
+  var tip=points[points.length-1],start=points[0];
+  sph(parent,tipHex,tip[0],tip[1],tip[2],rTip,rTip,rTip,0.92);
+  sph(parent,baseHex,start[0],start[1],start[2],rRoot,rRoot,rRoot,0.92);
+  return m;
+}
+/* big glossy eye: sclera / iris rim / iris / pupil / highlights / lash line,
+   built facing local +Z then aimed along dir */
+function bigEye(parent,x,y,z,dir,o){
+  var g=new THREE.Group();g.position.set(x,y,z);
+  g.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),
+    new THREE.Vector3(dir[0],dir[1],dir[2]).normalize());
+  parent.add(g);
+  if(o.sclera)sph(g,o.sclera,0,0,0,o.w,o.h,o.w*0.55,0.32);
+  if(o.rim)sph(g,o.rim,0,0,o.w*0.22,o.w*0.88,o.h*0.90,o.w*0.44,0.25);
+  sph(g,o.iris,0,0,o.w*0.34,o.w*0.76,o.h*0.80,o.w*0.42,0.20);
+  sph(g,"#14100c",0,0,o.w*0.58,o.w*0.42,o.h*0.52,o.w*0.30,0.16);
+  var hi=sph(g,"#ffffff",-o.w*0.30,o.h*0.36,o.w*0.82,o.w*0.21,o.w*0.21,o.w*0.12,0.1);
+  hi.castShadow=false;
+  var hi2=sph(g,"#ffffff",o.w*0.32,-o.h*0.34,o.w*0.80,o.w*0.11,o.w*0.11,o.w*0.08,0.1);
+  hi2.castShadow=false;
+  /* upper lash line following the eye outline */
+  var lash=new THREE.Mesh(
+    cachedGeo("lash"+o.w,function(){
+      return new THREE.TorusGeometry(o.w*0.99,o.w*0.105,10,36,Math.PI*0.98);}),
+    mat(o.lash||"#2a1c12",0.55));
+  lash.position.z=o.w*0.34;lash.scale.set(1,o.h/o.w,1);
+  lash.rotation.z=Math.PI*0.01;lash.castShadow=false;g.add(lash);
+  if(o.brow){
+    var brow=capsule(g,o.brow,-o.outer*o.w*0.06,o.h+o.w*0.36,o.w*0.02,
+      0.014,o.w*0.68,0,0,Math.PI/2+o.outer*0.22,0.6);
+    brow.castShadow=false;
+  }
+  return g;
+}
+function whiskers(parent,x,y,z,side,color,count,len){
+  for(var i=0;i<count;i++){
+    var w=capsule(parent,color,x-0.02*i,y-i*0.05,z+side*len*0.34,
+      0.0075,len,side*(Math.PI/2-0.10-i*0.13),0,0.16,0.7);
+    w.material=new THREE.MeshBasicMaterial({color:new THREE.Color(color),
+      transparent:true,opacity:0.55});
+    w.castShadow=false;
+  }
+}
+function toeLines(parent,x,y,z,color){
+  [-1,1].forEach(function(s){
+    var t=capsule(parent,color,x,y,s*0.068,0.011,0.075,0,0,0.30,0.8);
+    t.castShadow=false;
+  });
+}
+function softBlush(parent,x,y,z,side,opacity){
+  var m=sph(parent,"#ff9eb8",x,y,z,0.105,0.068,0.030,0.9);
+  m.material=new THREE.MeshStandardMaterial({color:new THREE.Color("#ff9eb8"),
+    roughness:0.9,transparent:true,opacity:opacity});
+  m.rotation.y=side*0.55;m.castShadow=false;return m;
+}
+
+/* Tiger cub, rebuilt from the reference as its own model:
+   huge round head on a small body, short legs with big white paws,
+   cream cheek ruff and chest fluff, teal eyes, ringed tail curling up.
+   Facing +X, feet at y=0, same interface as buildAnimal. */
+function buildTiger(){
+  var root=new THREE.Group();
+  var body=new THREE.Group();root.add(body);
+  var bodyY=0.74;body.position.y=bodyY;
+  var ORANGE="#ff9f2e",CREAM="#fff6e8",DARK="#2e2018";
+
+  /* small round torso, stripes + white belly painted flat */
+  paintedSph(body,ORANGE,tigerBodyFn(),0,0,0,0.68,0.52,0.52,0.78);
+  /* white chest fluff spilling down the front */
+  fluffTuft(body,CREAM,0.46,0.16,0,0.34,0.16,[0.55,-1,0],0.78);
+  fluffTuft(body,CREAM,0.38,-0.08,0,0.26,0.13,[0.30,-1,0],0.78);
+  /* cream neck ruff behind the cheeks */
+  [-1,1].forEach(function(side){
+    fluffTuft(body,CREAM,0.32,0.24,side*0.32,0.34,0.15,[-0.20,-1,side*0.40],0.85);
+  });
+
+  /* short legs, big white paws with toe lines */
+  var legs=[];
+  [[0.40,0.29],[0.40,-0.29],[-0.44,0.30],[-0.44,-0.30]].forEach(function(lp,i){
+    var side=lp[1]>0?1:-1,rear=i>=2;
+    var hip=new THREE.Group();hip.position.set(lp[0],0.58,lp[1]);root.add(hip);
+    var lc=side<0?shadeHex(ORANGE,-14):ORANGE;
+    if(rear){
+      paintedSph(hip,lc,tigerThighFn(),-0.04,-0.10,side*0.03,0.27,0.30,0.20,0.8);
+      paintedCapsuleHi(hip,lc,tigerLegFn(true),0.02,-0.33,0,0.135,0.18);
+      sph(hip,CREAM,0.07,-0.475,0,0.21,0.105,0.17,0.85);
+      toeLines(hip,0.255,-0.45,0,"#cbb79e");
+    }else{
+      paintedCapsuleHi(hip,lc,tigerLegFn(),0,-0.20,0,0.155,0.24);
+      sph(hip,CREAM,0.05,-0.475,0,0.205,0.105,0.175,0.85);
+      toeLines(hip,0.235,-0.45,0,"#cbb79e");
+    }
+    legs.push(hip);
+  });
+
+  /* tail: slim, curling up, orange with black rings and a dark tip */
+  var tail=new THREE.Group();tail.position.set(-0.62,0.16,0);body.add(tail);
+  fluffyTail(tail,[[0,0,0],[-0.24,0.02,0],[-0.42,0.20,0],[-0.50,0.46,0],
+                   [-0.46,0.70,0],[-0.32,0.84,0]],
+    0.082,0.102,0.072,ORANGE,function(t,c){
+      var dark=new THREE.Color(DARK),f=sstep(0.80,0.90,t);
+      [0.40,0.60].forEach(function(b){
+        f=Math.max(f,1-sstep(0.032,0.058,Math.abs(t-b)));
+      });
+      if(f>0)c.lerp(dark,f);
+    },DARK);
+
+  /* huge round head */
+  var head=new THREE.Group();head.position.set(0.60,0.40,0);body.add(head);
+  paintedSph(head,ORANGE,tigerHeadFn(),0,0,0,0.58,0.54,0.56,0.78,true);
+  /* fluffy cream cheek ruff framing the face */
+  [-1,1].forEach(function(side){
+    fluffTuft(head,CREAM,-0.24,-0.04,side*0.36,0.32,0.14,[-0.65,-0.72,side*0.45],0.66);
+    fluffTuft(head,CREAM,-0.02,-0.30,side*0.39,0.24,0.11,[-0.25,-1,side*0.36],0.66);
+  });
+  /* white two-lobe muzzle, chin, coral nose, ω mouth */
+  [-1,1].forEach(function(side){
+    sph(head,CREAM,0.40,-0.24,side*0.17,0.30,0.23,0.25,0.85);
+  });
+  sph(head,CREAM,0.34,-0.42,0,0.26,0.15,0.30,0.85);
+  sph(head,"#f96a5b",0.63,-0.13,0,0.105,0.080,0.135,0.35);
+  sph(head,"#ffb3a3",0.70,-0.075,0.05,0.028,0.020,0.035,0.3).castShadow=false;
+  capsule(head,"#7a4a35",0.665,-0.27,0,0.013,0.055,0,0,0,0.6).castShadow=false;
+  [-1,1].forEach(function(side){
+    capsule(head,"#7a4a35",0.63,-0.36,side*0.085,0.013,0.085,
+      side*1.05,0,0.35,0.6).castShadow=false;
+    /* whisker dots + fine white whiskers */
+    [[0.63,-0.21,0.10],[0.65,-0.26,0.17],[0.61,-0.30,0.12]].forEach(function(d){
+      sph(head,"#c49a78",d[0],d[1],side*d[2],0.013,0.013,0.013,0.7).castShadow=false;
+    });
+    whiskers(head,0.52,-0.20,side*0.30,side,"#fff8ee",2,0.30);
+  });
+
+  /* huge teal eyes with lashes and little brows */
+  var ears=[];
+  [-1,1].forEach(function(side){
+    bigEye(head,0.36,0.10,side*0.32,[0.80,0.06,side*0.52],
+      {w:0.160,h:0.195,sclera:"#ffffff",rim:"#0d6e6e",iris:"#17a398",
+       lash:"#2a1c12",outer:-side});
+    softBlush(head,0.34,-0.15,side*0.47,side,0.38);
+    /* round ears: dark back, orange front, white fluffy inner */
+    var ear=new THREE.Group();
+    ear.position.set(-0.22,0.47,side*0.38);ear.rotation.z=0.14;head.add(ear);
+    sph(ear,"#4a2c1c",-0.035,0.05,-side*0.035,0.205,0.215,0.105,0.85);
+    sph(ear,ORANGE,0,0.04,side*0.012,0.19,0.20,0.10,0.8);
+    sph(ear,"#ffe9d6",0.03,0.04,side*0.075,0.075,0.09,0.05,0.95);
+    ears.push(ear);
+  });
+
+  return {group:root,body:body,head:head,legs:legs,tail:tail,ears:ears,wings:[],
+    headProp:null,headPropY:0,bodyY:bodyY,id:"tiger"};
+}
+
+/* Raccoon, option A (chibi big-head) as its own model:
+   huge round head wider than the small grey body, separate deep blue-grey
+   mask patches with thick cream brow arcs and huge orange-brown eyes
+   painted flat, wide cream muzzle, pointed ears with brown inners, cream
+   chest bib, short legs with dark paws, and an oversized ringed tail
+   curling up behind. headYaw keeps the face turned three-quarter toward
+   the camera in select and in the race so the mask/brows/eyes always read.
+   Facing +X, feet at y=0, same interface as buildAnimal. */
+function buildRaccoon(){
+  var root=new THREE.Group();
+  var body=new THREE.Group();root.add(body);
+  var bodyY=0.70;body.position.y=bodyY;
+  var GREY="#979da7",CREAM="#f7f1e3",MASK="#35424f",DARK="#3c4149";
+
+  /* small round torso, grey back + cream belly painted flat */
+  paintedSph(body,GREY,raccoonBodyFn(),0,0,0,0.58,0.48,0.50,0.9);
+  [-1,1].forEach(function(side){
+    sph(body,"#868d98",-0.32,-0.02,side*0.24,0.30,0.34,0.23,0.9);
+  });
+  /* fluffy cream chest bib spilling down the front */
+  fluffTuft(body,CREAM,0.40,0.20,0,0.36,0.175,[0.52,-1,0],0.80);
+  fluffTuft(body,CREAM,0.34,-0.04,0,0.30,0.14,[0.30,-1,0],0.80);
+  [-1,1].forEach(function(side){
+    fluffTuft(body,CREAM,0.36,0.10,side*0.16,0.26,0.11,[0.45,-1,side*0.30],0.80);
+  });
+
+  /* short legs: grey upper, dark-grey sock and paw with toe lines */
+  var legs=[];
+  [[0.36,0.27],[0.36,-0.27],[-0.38,0.29],[-0.38,-0.29]].forEach(function(lp,i){
+    var side=lp[1]>0?1:-1,rear=i>=2;
+    var hip=new THREE.Group();hip.position.set(lp[0],0.54,lp[1]);root.add(hip);
+    var sock=side<0?"#343943":DARK;
+    if(rear){
+      paintedSph(hip,GREY,raccoonBodyFn(),-0.05,-0.08,side*0.04,0.27,0.31,0.20,0.9);
+      capsule(hip,sock,0.02,-0.34,0,0.125,0.15,0,0,0,0.85);
+      sph(hip,sock,0.08,-0.45,0,0.20,0.095,0.15,0.8);
+      toeLines(hip,0.255,-0.425,0,"#8d939e");
+    }else{
+      capsule(hip,side<0?"#7d848f":GREY,0,-0.16,0,0.14,0.20,0,0,0,0.9);
+      capsule(hip,sock,0,-0.36,0,0.12,0.13,0,0,0,0.85);
+      sph(hip,sock,0.05,-0.45,0,0.185,0.095,0.155,0.8);
+      toeLines(hip,0.22,-0.425,0,"#8d939e");
+    }
+    legs.push(hip);
+  });
+
+  /* oversized fluffy tail curling up behind: wide grey-brown rings on
+     cream, white tip */
+  var tail=new THREE.Group();tail.position.set(-0.50,0.10,0);body.add(tail);
+  fluffyTail(tail,[[0,0,0],[-0.28,-0.02,0],[-0.50,0.14,0],[-0.62,0.44,0],
+                   [-0.60,0.74,0],[-0.44,0.96,0]],
+    0.17,0.27,0.20,"#e3dccf",function(t,c){
+      var ring=new THREE.Color("#6e6459"),f=0;
+      [0.24,0.47,0.70].forEach(function(b){
+        f=Math.max(f,1-sstep(0.062,0.088,Math.abs(t-b)));
+      });
+      if(f>0)c.lerp(ring,f);
+      var wf=sstep(0.86,0.96,t);
+      if(wf>0)c.lerp(new THREE.Color("#faf6ec"),wf);
+      if(t<0.10)c.lerp(new THREE.Color(GREY),(0.10-t)*6);
+    },"#faf6ec");
+
+  /* huge round head, wider than the body; mask + brows painted flat */
+  var head=new THREE.Group();head.position.set(0.52,0.46,0);body.add(head);
+  paintedSph(head,GREY,raccoonHeadFn(),0,0,0,0.66,0.58,0.64,0.9,true);
+  /* cheek points: dark mask spike over a grey one, each side */
+  [-1,1].forEach(function(side){
+    fluffTuft(head,MASK,-0.06,-0.12,side*0.50,0.27,0.135,[-0.55,-0.42,side*0.85],0.58);
+    fluffTuft(head,GREY,-0.12,-0.34,side*0.46,0.26,0.13,[-0.45,-0.75,side*0.75],0.58);
+  });
+  /* wide cream muzzle lobes + chin, black oval nose, gentle smile */
+  [-1,1].forEach(function(side){
+    sph(head,CREAM,0.46,-0.30,side*0.18,0.30,0.22,0.27,0.88);
+  });
+  sph(head,CREAM,0.40,-0.48,0,0.28,0.16,0.35,0.88);
+  sph(head,"#1d1f24",0.71,-0.17,0,0.10,0.075,0.13,0.28);
+  sph(head,"#9aa1ab",0.79,-0.115,0.05,0.028,0.018,0.034,0.25).castShadow=false;
+  capsule(head,"#4a4038",0.735,-0.30,0,0.013,0.05,0,0,0,0.6).castShadow=false;
+  [-1,1].forEach(function(side){
+    capsule(head,"#4a4038",0.70,-0.38,side*0.09,0.013,0.09,
+      side*1.05,0,0.35,0.6).castShadow=false;
+  });
+
+  /* huge orange-brown eyes inside the mask patches */
+  var ears=[];
+  [-1,1].forEach(function(side){
+    bigEye(head,0.44,0.03,side*0.36,[0.78,0.05,side*0.55],
+      {w:0.185,h:0.205,sclera:"#ffffff",rim:"#8a4410",iris:"#f08a1d",
+       lash:"#241a12",outer:-side});
+    /* pointed ears: grey outer, brown inner with a little cream fluff */
+    var ear=new THREE.Group();
+    ear.position.set(-0.16,0.48,side*0.40);ear.rotation.z=0.10;head.add(ear);
+    fluffTuft(ear,GREY,0,0,0,0.46,0.23,[-0.18,1,side*0.38],0.55);
+    fluffTuft(ear,"#96604a",0.095,0.03,side*0.015,0.35,0.155,[-0.14,1,side*0.34],0.42);
+    sph(ear,"#c9a184",0.13,0.10,side*0.03,0.06,0.08,0.05,0.95);
+    ears.push(ear);
+  });
+
+  return {group:root,body:body,head:head,legs:legs,tail:tail,ears:ears,wings:[],
+    headProp:null,headPropY:0,bodyY:bodyY,id:"raccoon",headYaw:-0.40};
+}
+
 /* Build one animal. Returns {group, body, head, legs[4], tail, ears[], wings[]} facing +X, feet at y=0. */
 function buildAnimal(id){
   if(id==="duck")return buildDuck();
+  if(id==="tiger")return buildTiger();
+  if(id==="raccoon")return buildRaccoon();
   var root=new THREE.Group();
   var body=new THREE.Group();root.add(body);
   var legs=[],ears=[],wings=[],tail=new THREE.Group(),head=new THREE.Group(),headProp=null;
@@ -791,9 +1185,7 @@ function buildAnimal(id){
     turtle: {c:"#7ed491",belly:"#e9f7c8",dark:"#1f7a44",leg:0.30,legC:"#5cb877",foot:"#3f9e5f",rx:0.80,ry:0.46,rz:0.62,headX:0.90,headY:0.06,headR:0.33},
     giraffe:{c:"#f6bd55",belly:"#ffe3a3",dark:"#a85f22",leg:0.72,legC:"#f6bd55",foot:"#a85f22",rx:0.76,ry:0.54,rz:0.50,headX:0.92,headY:1.28,headR:0.34},
     sheep:  {c:"#fffaf2",belly:"#fff5f8",dark:"#6b5a72",leg:0.40,legC:"#6b5a72",foot:"#4c3f55",rx:0.74,ry:0.58,rz:0.56,headX:0.80,headY:0.20,headR:0.34},
-    raccoon:{c:"#93a2b4",belly:"#e8eef5",dark:"#39465a",leg:0.42,legC:"#7c8b9f",foot:"#39465a",rx:0.78,ry:0.57,rz:0.55,headX:0.76,headY:0.26,headR:0.42},
-    zebra:  {c:"#ffffff",belly:"#ffffff",dark:"#26222b",leg:0.46,legC:"#ffffff",foot:"#4a4442",rx:0.70,ry:0.50,rz:0.48,headX:0.78,headY:0.62,headR:0.50},
-    tiger:  {c:"#ff9f2e",belly:"#fff1dc",dark:"#3a2a1a",leg:0.46,legC:"#ff9f2e",foot:"#fff1dc",rx:0.80,ry:0.57,rz:0.55,headX:0.78,headY:0.28,headR:0.43}
+    zebra:  {c:"#ffffff",belly:"#ffffff",dark:"#26222b",leg:0.46,legC:"#ffffff",foot:"#4a4442",rx:0.70,ry:0.50,rz:0.48,headX:0.78,headY:0.62,headR:0.50}
   }[id];
   var bodyY=P.leg+P.ry*0.78;
   body.position.y=bodyY;
@@ -818,8 +1210,6 @@ function buildAnimal(id){
     paintedSph(body,P.c,giraffeBodyFn(P.dark),0,0,0,P.rx,P.ry,P.rz);
   else if(id==="zebra")
     paintedSph(body,P.c,zebraBodyFn(P.dark),0,0,0,P.rx,P.ry,P.rz);
-  else if(id==="tiger")
-    paintedSph(body,P.c,bodyStripesFn(P.dark,[-0.64,-0.38,-0.12,0.14,0.40],0.052),0,0,0,P.rx,P.ry,P.rz);
   else if(id==="capy")
     paintedSph(body,P.c,capyBodyFn(),0,0,0,P.rx,P.ry,P.rz,0.72);
   else
@@ -884,13 +1274,7 @@ function buildAnimal(id){
 
   /* tail */
   tail.position.set(-P.rx+0.06,0.14,0);body.add(tail);
-  if(id==="raccoon"){
-    paintedTail(tail,[[0,0,0],[-0.18,0.02,0],[-0.36,0.10,0],[-0.52,0.20,0],[-0.64,0.30,0]],
-      0.185,"#c7d2df",raccoonTailFn(P.dark),P.dark);
-  }else if(id==="tiger"){
-    paintedTail(tail,[[0,0,0],[-0.20,0.02,0],[-0.38,0.14,0],[-0.50,0.34,0],[-0.56,0.55,0]],
-      0.105,P.c,tigerTailFn(P.dark),P.dark);
-  }else if(id==="zebra"){
+  if(id==="zebra"){
     capsule(tail,"#ffffff",-0.12,-0.24,0,0.045,0.40,0,0,0.35);
     sph(tail,P.dark,-0.25,-0.56,0,0.09,0.18,0.09,0.85);
   }else if(id==="giraffe"){
@@ -907,11 +1291,7 @@ function buildAnimal(id){
   head.position.set(P.headX,P.headY,0);body.add(head);
   var hr=P.headR;
   var faceC=id==="sheep"?"#f3dfc2":P.c;
-  if(id==="raccoon")
-    paintedSph(head,faceC,raccoonMaskFn(P.dark),0,0,0,hr,hr*0.95,hr*0.92);
-  else if(id==="tiger")
-    paintedSph(head,faceC,tigerHeadFn(P.dark),0,0,0,hr,hr*0.95,hr*0.92);
-  else if(id==="zebra")
+  if(id==="zebra")
     paintedSph(head,faceC,zebraHeadFn(P.dark),0,0,0,hr,hr*0.95,hr*0.92);
   else if(id==="capy"){
     /* head is just the front of the potato: broad, blunt, no neck break */
@@ -961,22 +1341,6 @@ function buildAnimal(id){
       tu.rotation.z=t[2];
     });
   }
-  if(id==="tiger"){
-    sph(head,"#fff1dc",hr*0.55,-hr*0.34,0,hr*0.55,hr*0.42,hr*0.55);
-    sph(head,"#e86a92",hr*1.02,-hr*0.16,0,0.055,0.045,0.06,0.4);
-    sph(head,"#fff1dc",-hr*0.30,-hr*0.45,hr*0.72,0.20,0.16,0.12,0.85);
-    sph(head,"#fff1dc",-hr*0.30,-hr*0.45,-hr*0.72,0.20,0.16,0.12,0.85);
-  }
-  if(id==="raccoon"){
-    sph(head,"#e8eef5",hr*0.62,-hr*0.36,0,hr*0.5,hr*0.4,hr*0.5);
-    sph(head,"#241f1c",hr*1.05,-hr*0.2,0,0.06,0.05,0.06,0.35);
-    [-1,1].forEach(function(side){
-      sph(head,P.c,-hr*0.32,hr*0.92,side*hr*0.58,0.16,0.17,0.09,0.8);
-      sph(head,"#e8eef5",-hr*0.30,hr*0.92,side*hr*0.66,0.095,0.10,0.045,0.8);
-      sph(head,"#c7d2df",-hr*0.42,-hr*0.42,side*hr*0.72,0.20,0.17,0.13,0.85);
-      sph(head,"#ffffff",hr*0.78,hr*0.52,side*hr*0.42,0.055,0.045,0.055,0.7);
-    });
-  }
   if(id==="sheep"){
     /* cream face poking out of the wool, small muzzle, wool cap on top */
     sph(head,"#f7e8cf",hr*0.55,-hr*0.30,0,hr*0.55,hr*0.46,hr*0.50,0.8);
@@ -994,7 +1358,7 @@ function buildAnimal(id){
   }
 
   /* ears */
-  if(id!=="turtle"&&id!=="raccoon"){
+  if(id!=="turtle"){
     [-1,1].forEach(function(side){
       var ear=new THREE.Group();
       ear.position.set(-hr*0.28,(id==="sheep"?hr*0.55:hr*0.78),side*hr*(id==="sheep"?0.82:0.62));head.add(ear);
@@ -1028,9 +1392,8 @@ function buildAnimal(id){
     });
   }
 
-  /* eyes + blush (skip mask-covered placement tweak for raccoon) */
+  /* eyes + blush */
   var eyeX=hr*0.68, eyeY=hr*0.22, eyeZ=hr*0.58, eyeR=0.082;
-  if(id==="raccoon"){eyeX=hr*0.72;eyeY=hr*0.16;eyeZ=hr*0.55;}
   if(id==="capy"){eyeX=hr*0.60;eyeY=hr*0.36;eyeZ=hr*0.68;eyeR=0.058;}
   if(id==="zebra"){eyeX=hr*0.58;eyeY=hr*0.16;eyeZ=hr*0.64;eyeR=0.095;}
   eye(head,eyeX,eyeY,eyeZ,eyeR);
@@ -1200,7 +1563,9 @@ function poseAnimal(a,phase,run,tumble){
     a.legs[1].rotation.z=sw2;a.legs[2].rotation.z=sw2;
   }
   a.head.rotation.z=Math.sin(phase+0.6)*(isDuck?0.05:0.07)*run;
-  a.head.rotation.y=Math.sin(phase*0.5)*(isDuck?0.04:0.05)*run;
+  /* headYaw: animals whose face must read (raccoon) keep a three-quarter
+     turn toward the camera under the run sway */
+  a.head.rotation.y=(a.headYaw||0)+Math.sin(phase*0.5)*(isDuck?0.04:0.05)*run;
   a.tail.rotation.y=Math.sin(phase*1.3)*0.4*run;
   a.tail.rotation.z=Math.sin(phase)*0.15*run;
   a.ears.forEach(function(e,i){e.rotation.x=(i?1:-1)*Math.sin(phase*1.6)*0.22*run;});
@@ -2881,7 +3246,7 @@ function loop(now){
         var ph=now*0.011+i*1.35;
         poseAnimal(m,ph,sel?0.95:0.45,0);
         m.group.rotation.y=-0.5+Math.sin(now*0.0009+i)*0.16;
-        var fitMap={giraffe:[0.68,-0.32],duck:[0.82,-0.08],zebra:[0.86,-0.12],sheep:[0.94,-0.03],car:[0.94,-0.10]};
+        var fitMap={giraffe:[0.68,-0.32],duck:[0.82,-0.08],zebra:[0.86,-0.12],sheep:[0.94,-0.03],raccoon:[0.90,-0.05],car:[0.94,-0.10]};
         var fm=fitMap[m.id]||[1,0];
         m.group.position.y=fm[1]+(sel?Math.abs(Math.sin(ph))*0.06:0);
         var s=(sel?1.07:1)*fm[0];m.group.scale.setScalar(s);
