@@ -664,14 +664,130 @@ function blush(parent,x,y,z){
   m.castShadow=false;return m;
 }
 
+/* Call duck, rebuilt from the reference as its own biped model rather than
+   a quadruped with parts bolted on:
+     root
+       body (pear torso + short neck + pom-pom tail)
+         head (bill / eyes / brows / blush / tuft)
+         wing pivots at the shoulders
+       two leg pivots under the belly, each ending in a webbed foot
+   Facing +X, feet at y=0, same interface as buildAnimal. */
+function buildDuck(){
+  var root=new THREE.Group();
+  var body=new THREE.Group();root.add(body);
+  var bodyY=0.76;body.position.y=bodyY;
+  var WHITE="#ffffff",WARM="#fffaf0",ORANGE="#fb8500",ORANGE_D="#f27600";
+  var noShadow=[];
+
+  function lathe(parent,color,profile,x,y,z,sx,sy,sz,rough){
+    var pts=profile.map(function(p){return new THREE.Vector2(p[0],p[1]);});
+    var m=new THREE.Mesh(new THREE.LatheGeometry(pts,44),mat(color,rough||0.8));
+    m.position.set(x,y,z);m.scale.set(sx,sy,sz);m.castShadow=true;
+    parent.add(m);return m;
+  }
+
+  /* one smooth pear-shaped torso: wide round belly tapering to the chest */
+  lathe(body,WHITE,[
+    [0.01,-0.60],[0.28,-0.58],[0.46,-0.48],[0.55,-0.28],[0.575,-0.05],
+    [0.545,0.18],[0.47,0.38],[0.36,0.53],[0.22,0.63],[0.01,0.68]
+  ],0,-0.10,0,1.02,1,0.94,0.8);
+  /* short neck bridging chest and head, narrower than both */
+  capsule(body,WHITE,0.03,0.57,0,0.285,0.10,0,0,-0.06,0.8);
+
+  /* pom-pom tail ball tucked against the rump */
+  var tail=new THREE.Group();tail.position.set(-0.50,0.02,0);body.add(tail);
+  sph(tail,WHITE,-0.10,0.03,0,0.185,0.18,0.185,0.9);
+
+  /* wings: tapered clay arms on shoulder pivots, root thick, tip rounded.
+     They hang out/down/back at rest and swing + flap from the shoulder. */
+  var wings=[];
+  [-1,1].forEach(function(side){
+    var pivot=new THREE.Group();
+    pivot.position.set(0.02,0.32,side*0.40);body.add(pivot);
+    sph(pivot,WHITE,0,0,0,0.20,0.21,0.18,0.8);          /* shoulder joint */
+    var wing=lathe(pivot,WARM,[
+      [0.01,0],[0.145,0.025],[0.19,0.10],[0.195,0.22],
+      [0.17,0.38],[0.13,0.52],[0.075,0.62],[0.01,0.66]
+    ],0,0,0,0.82,1,1.02,0.8);
+    wing.quaternion.setFromUnitVectors(
+      new THREE.Vector3(0,1,0),
+      new THREE.Vector3(-0.30,-0.46,side*0.84).normalize());
+    wings.push(pivot);
+  });
+
+  /* head: big and round, almost as wide as the body */
+  var head=new THREE.Group();head.position.set(0.07,0.94,0);body.add(head);
+  sph(head,WHITE,0,0,0,0.52,0.50,0.52,0.8);
+
+  /* flat wide bill in the lower half of the face: domed upper bill with
+     nostrils, a clear mouth line, and a thinner lower bill */
+  sph(head,"#ffb703",0.47,-0.145,0,0.30,0.125,0.315,0.42);
+  sph(head,"#c96a00",0.475,-0.225,0,0.275,0.016,0.29,0.45);
+  sph(head,"#f59e0b",0.43,-0.27,0,0.25,0.07,0.275,0.42);
+  [-1,1].forEach(function(side){
+    var n=sph(head,"#b45f06",0.63,-0.055,side*0.105,0.026,0.014,0.026,0.45);
+    n.castShadow=false;noShadow.push(n);
+  });
+
+  /* big round eyes, determined slanted brows, pink blush */
+  [-1,1].forEach(function(side){
+    sph(head,"#241f1c",0.425,0.105,side*0.275,0.075,0.115,0.09,0.18);
+    var hi=sph(head,"#ffffff",0.485,0.155,side*0.305,0.028,0.028,0.028,0.1);
+    hi.castShadow=false;noShadow.push(hi);
+    capsule(head,"#3a2a1a",0.45,0.29,side*0.27,0.021,0.15,side*1.12,0,-0.10,0.6);
+    var bl=sph(head,"#ff9eb8",0.25,-0.21,side*0.425,0.105,0.075,0.026,0.9);
+    bl.material=new THREE.MeshStandardMaterial({color:new THREE.Color("#ff9eb8"),
+      roughness:0.9,transparent:true,opacity:0.55});
+    bl.rotation.y=side*0.42;bl.castShadow=false;noShadow.push(bl);
+  });
+
+  /* three fine tuft feathers on top, wobbling as it runs */
+  var headProp=new THREE.Group();headProp.position.set(-0.03,0.47,0);head.add(headProp);
+  capsule(headProp,WARM,-0.02,0.09,-0.075,0.026,0.13,-0.42,0,0.18,0.85);
+  capsule(headProp,WHITE,0.01,0.11,0,0.028,0.15,0,0,-0.16,0.85);
+  capsule(headProp,WARM,-0.02,0.09,0.075,0.026,0.13,0.42,0,0.18,0.85);
+
+  /* two short orange legs under the belly, wide webbed feet */
+  var legs=[],feet=[];
+  var footShape=new THREE.Shape();
+  footShape.moveTo(-0.18,0);
+  footShape.splineThru([
+    new THREE.Vector2(-0.14,0.13),new THREE.Vector2(0.02,0.19),
+    new THREE.Vector2(0.20,0.18),new THREE.Vector2(0.32,0.11),
+    new THREE.Vector2(0.26,0.045),new THREE.Vector2(0.36,0),
+    new THREE.Vector2(0.26,-0.045),new THREE.Vector2(0.32,-0.11),
+    new THREE.Vector2(0.20,-0.18),new THREE.Vector2(0.02,-0.19),
+    new THREE.Vector2(-0.14,-0.13),new THREE.Vector2(-0.18,0)
+  ]);
+  var footGeo=new THREE.ExtrudeGeometry(footShape,
+    {depth:0.05,bevelEnabled:true,bevelThickness:0.02,bevelSize:0.02,bevelSegments:2,steps:1});
+  footGeo.rotateX(-Math.PI/2);footGeo.translate(0,0.025,0);
+  [-1,1].forEach(function(side){
+    var hip=new THREE.Group();hip.position.set(-0.01,0.42,side*0.235);root.add(hip);
+    var lc=side<0?ORANGE_D:ORANGE;
+    capsule(hip,lc,0,-0.17,0,0.078,0.20,0,0,0,0.55);
+    var foot=new THREE.Group();foot.position.set(0.03,-0.39,0);hip.add(foot);
+    var fm=new THREE.Mesh(footGeo,mat(lc,0.5));fm.castShadow=true;foot.add(fm);
+    [-1,1].forEach(function(gs){   /* toe grooves fanning over the webbing */
+      var groove=capsule(foot,"#dd6f00",0.17,0.09,gs*0.07,0.012,0.16,0,gs*0.28,-Math.PI/2,0.55);
+      groove.castShadow=false;noShadow.push(groove);
+    });
+    legs.push(hip);feet.push(foot);
+  });
+
+  root.traverse(function(o){if(o.isMesh)o.castShadow=true;});
+  noShadow.forEach(function(m){m.castShadow=false;});
+  return {group:root,body:body,head:head,legs:legs,feet:feet,tail:tail,ears:[],
+    wings:wings,headProp:headProp,headPropY:headProp.position.y,bodyY:bodyY,id:"duck"};
+}
 /* Build one animal. Returns {group, body, head, legs[4], tail, ears[], wings[]} facing +X, feet at y=0. */
 function buildAnimal(id){
+  if(id==="duck")return buildDuck();
   var root=new THREE.Group();
   var body=new THREE.Group();root.add(body);
   var legs=[],ears=[],wings=[],tail=new THREE.Group(),head=new THREE.Group(),headProp=null;
   var P={
     capy:   {c:"#d9b48c",belly:"#e8cda6",dark:"#8a6742",leg:0.34,legC:"#c9a173",foot:"#a67c52",rx:0.88,ry:0.62,rz:0.58,headX:0.58,headY:0.24,headR:0.44},
-    duck:   {c:"#ffffff",belly:"#fff6e0",dark:"#f2b705",leg:0.27,legC:"#fb8500",foot:"#fb8500",rx:0.76,ry:0.57,rz:0.53,headX:0.60,headY:0.62,headR:0.42},
     turtle: {c:"#7ed491",belly:"#e9f7c8",dark:"#1f7a44",leg:0.30,legC:"#5cb877",foot:"#3f9e5f",rx:0.80,ry:0.46,rz:0.62,headX:0.90,headY:0.06,headR:0.33},
     giraffe:{c:"#f6bd55",belly:"#ffe3a3",dark:"#a85f22",leg:0.72,legC:"#f6bd55",foot:"#a85f22",rx:0.76,ry:0.54,rz:0.50,headX:0.92,headY:1.28,headR:0.34},
     sheep:  {c:"#fffaf2",belly:"#fff5f8",dark:"#6b5a72",leg:0.40,legC:"#6b5a72",foot:"#4c3f55",rx:0.74,ry:0.58,rz:0.56,headX:0.80,headY:0.20,headR:0.34},
@@ -692,8 +808,7 @@ function buildAnimal(id){
       paintedCapsule(hip,lc,zebraLegFn(P.dark),0,-P.leg/2+0.06,0,0.135,P.leg*0.62,0);
     else
       capsule(hip,lc,0,-P.leg/2+0.06,0,id==="turtle"?0.15:0.135,P.leg*0.62,0,0,0);
-    if(id==="duck"){var wf=sph(hip,P.foot,0.11,-P.leg+0.03,0,0.23,0.04,0.16,0.5);wf.rotation.y=lp[1]>0?-0.18:0.18;}
-    else if(id==="capy")sph(hip,P.foot,0.04,-P.leg+0.04,0,0.13,0.07,0.11,0.6);
+    if(id==="capy")sph(hip,P.foot,0.04,-P.leg+0.04,0,0.13,0.07,0.11,0.6);
     else sph(hip,P.foot,0.05,-P.leg+0.05,0,0.16,0.09,0.13,0.6);
     legs.push(hip);
   });
@@ -743,21 +858,6 @@ function buildAnimal(id){
     sph(body,"#cfe0a0",-0.02,-0.20,0,0.84,0.17,0.66,0.6);
     sph(body,"#f2e3ae",0.02,-0.34,0,0.68,0.19,0.53,0.6);
   }
-  if(id==="duck"){
-    [-1,1].forEach(function(side){
-      /* teardrop wing lying flush on the flank, tip sweeping back-down */
-      var w=new THREE.Group();w.position.set(0.30,0.22,side*0.44);body.add(w);
-      var main=sph(w,"#fff3d6",-0.20,-0.10,side*0.045,0.46,0.27,0.085,0.75);
-      main.rotation.z=0.38;main.rotation.y=side*-0.10;
-      var tip=sph(w,"#ffe9b8",-0.52,-0.26,side*0.05,0.30,0.16,0.07,0.75);
-      tip.rotation.z=0.55;
-      var covert=sph(w,"#ffffff",0.02,0.02,side*0.06,0.30,0.20,0.09,0.8);
-      covert.rotation.z=0.30;
-      wings.push(w);
-    });
-    /* soft chest bib so neck melts into the body */
-    sph(body,"#ffffff",0.52,0.28,0,0.40,0.42,0.40,0.8);
-  }
 
   /* neck */
   if(id==="giraffe"){
@@ -768,7 +868,6 @@ function buildAnimal(id){
       mane.rotation.z=-0.62;
     }
   }
-  if(id==="duck")capsule(body,"#ffffff",0.50,0.40,0,0.27,0.34,0,0,-0.30);
   if(id==="turtle")capsule(body,"#7ed491",0.72,0.04,0,0.17,0.30,0,0,-1.25);
   if(id==="zebra"){
     paintedCapsule(body,P.c,zebraNeckFn(P.dark),0.55,0.34,0,0.26,0.40,-0.7);
@@ -797,9 +896,6 @@ function buildAnimal(id){
   }else if(id==="giraffe"){
     capsule(tail,P.c,-0.14,-0.22,0,0.055,0.42,0,0,0.5);
     sph(tail,P.dark,-0.30,-0.52,0,0.10,0.17,0.10,0.85);
-  }else if(id==="duck"){
-    /* one small round pom-pom ball tail, tucked against the rump */
-    sph(tail,"#ffffff",-0.13,0.10,0,0.20,0.19,0.20,0.9);
   }else if(id==="sheep"){
     sph(tail,"#ffffff",-0.08,0.06,0,0.22,0.21,0.22,0.98);sph(tail,"#fffaf2",-0.20,0.16,0,0.16,0.15,0.16,0.98);
   }else if(id==="turtle"){
@@ -845,15 +941,6 @@ function buildAnimal(id){
     capsule(headProp,"#5b7a3a",0.01,0.17,0,0.022,0.07,0,0,-0.25);
     var leaf=sph(headProp,"#3da35d",0.10,0.19,0.02,0.11,0.028,0.055,0.6);
     leaf.rotation.z=0.45;leaf.rotation.y=-0.3;
-  }
-  if(id==="duck"){
-    var bill=sph(head,"#ffb703",hr*0.92,-hr*0.10,0,hr*0.60,hr*0.26,hr*0.56,0.42);
-    bill.rotation.z=-0.06;
-    sph(head,"#fb8500",hr*0.86,-hr*0.32,0,hr*0.48,hr*0.15,hr*0.46,0.42);
-    sph(head,"#e07b00",hr*1.02,hr*0.06,0.11,0.032,0.025,0.032,0.4);
-    sph(head,"#e07b00",hr*1.02,hr*0.06,-0.11,0.032,0.025,0.032,0.4);
-    var tuft=sph(head,"#ffffff",-hr*0.18,hr*0.98,0,0.12,0.17,0.12,0.9);tuft.rotation.z=0.35;
-    var tuft2=sph(head,"#fff6e0",hr*0.10,hr*1.0,0.06,0.10,0.14,0.10,0.9);tuft2.rotation.z=-0.2;
   }
   if(id==="giraffe"){
     sph(head,P.belly,hr*0.66,-hr*0.28,0,hr*0.58,hr*0.46,hr*0.5);
@@ -907,7 +994,7 @@ function buildAnimal(id){
   }
 
   /* ears */
-  if(id!=="duck"&&id!=="turtle"&&id!=="raccoon"){
+  if(id!=="turtle"&&id!=="raccoon"){
     [-1,1].forEach(function(side){
       var ear=new THREE.Group();
       ear.position.set(-hr*0.28,(id==="sheep"?hr*0.55:hr*0.78),side*hr*(id==="sheep"?0.82:0.62));head.add(ear);
@@ -942,7 +1029,7 @@ function buildAnimal(id){
   }
 
   /* eyes + blush (skip mask-covered placement tweak for raccoon) */
-  var eyeX=id==="duck"?hr*0.55:hr*0.68, eyeY=hr*0.22, eyeZ=hr*0.58, eyeR=0.082;
+  var eyeX=hr*0.68, eyeY=hr*0.22, eyeZ=hr*0.58, eyeR=0.082;
   if(id==="raccoon"){eyeX=hr*0.72;eyeY=hr*0.16;eyeZ=hr*0.55;}
   if(id==="capy"){eyeX=hr*0.60;eyeY=hr*0.36;eyeZ=hr*0.68;eyeR=0.058;}
   if(id==="zebra"){eyeX=hr*0.58;eyeY=hr*0.16;eyeZ=hr*0.64;eyeR=0.095;}
@@ -1096,20 +1183,37 @@ function poseAnimal(a,phase,run,tumble){
     a.exhaustLight.intensity=lv*(3.0+Math.random()*3.2);
     return;
   }
-  var bob=Math.abs(Math.sin(phase))*0.13*run;
+  var isDuck=a.id==="duck";
+  var bob=Math.abs(Math.sin(phase))*(isDuck?0.09:0.13)*run;
   a.body.position.y=a.bodyY+bob;
-  a.body.rotation.z=Math.sin(phase)*0.05*run+(tumble||0);
-  a.body.rotation.x=Math.sin(phase*0.5)*0.03*run;
-  var sw=Math.sin(phase)*0.85*run,sw2=Math.sin(phase+Math.PI)*0.85*run;
-  a.legs[0].rotation.z=sw; a.legs[3].rotation.z=sw;
-  a.legs[1].rotation.z=sw2;a.legs[2].rotation.z=sw2;
-  a.head.rotation.z=Math.sin(phase+0.6)*0.07*run;
-  a.head.rotation.y=Math.sin(phase*0.5)*0.05*run;
+  a.body.rotation.z=Math.sin(phase)*(isDuck?0.025:0.05)*run+(tumble||0);
+  /* the duck waddles side to side as its two feet alternate */
+  a.body.rotation.x=isDuck?Math.sin(phase)*0.065*run:Math.sin(phase*0.5)*0.03*run;
+  if(isDuck){
+    var dsw=Math.sin(phase)*0.68*run,dsw2=Math.sin(phase+Math.PI)*0.68*run;
+    a.legs[0].rotation.z=dsw;a.legs[1].rotation.z=dsw2;
+    /* feet counter-pitch so the webbing stays flattish through the stride */
+    a.feet[0].rotation.z=-dsw*0.55;a.feet[1].rotation.z=-dsw2*0.55;
+  }else{
+    var sw=Math.sin(phase)*0.85*run,sw2=Math.sin(phase+Math.PI)*0.85*run;
+    a.legs[0].rotation.z=sw; a.legs[3].rotation.z=sw;
+    a.legs[1].rotation.z=sw2;a.legs[2].rotation.z=sw2;
+  }
+  a.head.rotation.z=Math.sin(phase+0.6)*(isDuck?0.05:0.07)*run;
+  a.head.rotation.y=Math.sin(phase*0.5)*(isDuck?0.04:0.05)*run;
   a.tail.rotation.y=Math.sin(phase*1.3)*0.4*run;
   a.tail.rotation.z=Math.sin(phase)*0.15*run;
   a.ears.forEach(function(e,i){e.rotation.x=(i?1:-1)*Math.sin(phase*1.6)*0.22*run;});
-  a.wings.forEach(function(w,i){w.rotation.x=(i?1:-1)*(0.06+Math.sin(phase)*0.34*run);});
-  if(a.headProp){ /* the capybara's orange wobbles but never falls off */
+  if(isDuck){
+    /* wing-arms swing fore/aft opposite their own leg, with a flap lift */
+    a.wings.forEach(function(w,i){
+      w.rotation.x=(i?1:-1)*(0.08+Math.sin(phase)*0.30*run);
+      w.rotation.z=Math.sin(phase+(i?Math.PI:0))*0.30*run;
+    });
+  }else{
+    a.wings.forEach(function(w,i){w.rotation.x=(i?1:-1)*(0.06+Math.sin(phase)*0.34*run);});
+  }
+  if(a.headProp){ /* capybara's orange / duck's tuft wobbles but stays put */
     a.headProp.rotation.z=Math.sin(phase)*0.11*run;
     a.headProp.rotation.x=Math.sin(phase*0.5+0.8)*0.09*run;
     a.headProp.position.y=a.headPropY+Math.abs(Math.sin(phase))*0.035*run;
@@ -1196,7 +1300,7 @@ function slotZ(slot,n){
   var spacing=n<=2?2.3:n<=3?2.05:n<=5?1.72:LANE_W;
   return (slot-(n-1)/2)*spacing;
 }
-function badgeY(id){return id==="giraffe"?3.32:id==="duck"?2.38:id==="zebra"?2.52:id==="car"?2.05:2.28;}
+function badgeY(id){return id==="giraffe"?3.32:id==="duck"?2.56:id==="zebra"?2.52:id==="car"?2.05:2.28;}
 function seededRand(seed){var a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 var flatCache={};
 function matFlat(color){
@@ -1693,7 +1797,7 @@ for(var fi2=0;fi2<ANIMALS.length;fi2++){
   var bee=buildBee();racers3d[fi2].group.add(bee);
   var spring=buildSpring();racers3d[fi2].group.add(spring);
   var soot=new THREE.Group();
-  var hr2=ANIMALS[fi2].id==="giraffe"?0.34:0.42;
+  var hr2=ANIMALS[fi2].id==="giraffe"?0.34:ANIMALS[fi2].id==="duck"?0.52:0.42;
   var sm=new THREE.MeshStandardMaterial({color:new THREE.Color("#2b2b3a"),roughness:1,transparent:true,opacity:0.82});
   [[hr2*0.55,0.02,0.16,0.30],[hr2*0.62,-0.16,-0.14,0.26],[hr2*0.30,0.24,-0.05,0.24],[hr2*0.75,-0.05,0.02,0.22]].forEach(function(q){
     var m=new THREE.Mesh(SPH,sm);m.position.set(q[0],q[1],q[2]);m.scale.set(q[3]*0.55,q[3],q[3]);soot.add(m);
@@ -2777,7 +2881,7 @@ function loop(now){
         var ph=now*0.011+i*1.35;
         poseAnimal(m,ph,sel?0.95:0.45,0);
         m.group.rotation.y=-0.5+Math.sin(now*0.0009+i)*0.16;
-        var fitMap={giraffe:[0.68,-0.32],duck:[0.92,-0.04],zebra:[0.86,-0.12],sheep:[0.94,-0.03],car:[0.94,-0.10]};
+        var fitMap={giraffe:[0.68,-0.32],duck:[0.82,-0.08],zebra:[0.86,-0.12],sheep:[0.94,-0.03],car:[0.94,-0.10]};
         var fm=fitMap[m.id]||[1,0];
         m.group.position.y=fm[1]+(sel?Math.abs(Math.sin(ph))*0.06:0);
         var s=(sel?1.07:1)*fm[0];m.group.scale.setScalar(s);
