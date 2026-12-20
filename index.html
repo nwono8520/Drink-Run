@@ -2657,6 +2657,8 @@ function startRace(){
   }
   racers=selectedArr.map(function(ai,slot){
     return {i:ai,slot:slot,isCar:ai===carIndex,z:slotZ(slot,n),pos:0,speed:0,base:(9.9+Math.random()*0.7)*1.2,phase:Math.random()*6,
+      tie:Math.random(),   /* random tie-break key: exact ties (same pos / same
+                              finish time) resolve by this, never by pick order */
       stumble:0,burst:0,burstPow:1.38,tired:0,nextEvent:1.0+Math.random()*1.8,
       finished:false,time:0,wob:Math.random()*10,skill:(Math.random()-0.5)*0.84,
       iconT:0,iconType:"",effect:"",effectT:0,effectDur:0,effectMult:1,slipT:0,slipDur:0,fxT:0,debuff:"",debuffT:0,debuffDur:0};
@@ -2725,6 +2727,10 @@ var FUNNY=[
 var DEBUFF_MULT={durian:0.26,bomb:0.30,octo:0.42};
 function headAnchorY(id){return id==="giraffe"?2.55:id==="duck"?1.72:id==="car"?1.35:1.55;}
 function pickWeighted(cands,weightFn){
+  /* shuffle first so iteration order (pick order for racers) can never
+     matter, even at floating-point epsilon level */
+  cands=cands.slice();
+  for(var s=cands.length-1;s>0;s--){var j=Math.floor(Math.random()*(s+1)),tmp=cands[s];cands[s]=cands[j];cands[j]=tmp;}
   var total=0,ws=cands.map(function(r){var w=Math.max(0.05,weightFn(r));total+=w;return w;});
   var x=Math.random()*total;
   for(var i=0;i<cands.length;i++){x-=ws[i];if(x<=0)return cands[i];}
@@ -2986,14 +2992,28 @@ function buildProgress(){
   });
 }
 /* finished racers keep their finish order at the top (the car stays 1st
-   after crossing early); the rest sort by distance */
+   after crossing early); the rest sort by distance. Exact ties (same
+   interpolated finish time, same position) break by each racer's random
+   tie key, never by pick order — the leader identity feeds banana/attack
+   targeting, so a pick-order tie-break would bias win rates. */
 function sortedRacers(){
   return racers.slice().sort(function(x,y){
-    if(x.finished&&y.finished)return x.time-y.time;
+    if(x.finished&&y.finished)return (x.time-y.time)||(x.tie-y.tie);
     if(x.finished)return -1;
     if(y.finished)return 1;
-    return y.pos-x.pos;
+    return (y.pos-x.pos)||(x.tie-y.tie);
   });
+}
+/* exact moment a racer crossed the finish line inside this frame,
+   linearly interpolated between its pre- and post-move positions.
+   raceT was already advanced by dt, so the frame spans [raceT-dt, raceT].
+   Ranking by this instead of registration order removes the pick-order
+   advantage when two racers cross in the same frame. */
+function crossTime(prevPos,newPos,dt){
+  var span=newPos-prevPos;
+  var frac=span>0?(TRACK-prevPos)/span:1;
+  frac=Math.max(0,Math.min(1,frac));
+  return (raceT-dt)+dt*frac;
 }
 /* live ranking rows: built once per race, every row the same format
    (rank circle + name + number pill); rank changes only move the row
@@ -3040,6 +3060,7 @@ function stepRace(dt){
     if(r.pos<last)last=r.pos;
   });
   var mid=(leader+last)/2;
+  var prevFinishCount=finishOrder.length;
   racers.forEach(function(r){
     if(r.finished){
       if(r.isCar){
@@ -3075,6 +3096,7 @@ function stepRace(dt){
       var cv=(47.0+r.skill*2.0)*Math.min(1,0.65+raceT*1.8);
       if(r.pos>TRACK-30)cv*=1.04;              /* final surge to the line */
       r.speed+=(cv-r.speed)*Math.min(1,dt*7.0);
+      var carPrevPos=r.pos;
       r.pos+=r.speed*dt;
       r.phase+=dt*(2+r.speed*1.25);
       /* exhaust: sparks spat from both pipes + faint smoke */
@@ -3092,9 +3114,8 @@ function stepRace(dt){
         spawnSpeedLine(r.pos-0.4-Math.random()*2.4,0.25+Math.random()*1.45,
           r.z+(Math.random()<0.5?-1:1)*(0.78+Math.random()*0.65),true);
       if(r.pos>=TRACK){
-        r.finished=true;r.time=raceT;finishOrder.push(r);
+        r.finished=true;r.time=crossTime(carPrevPos,r.pos,dt);finishOrder.push(r);
         spawnDust(r.pos,0.3,r.z,7,true);
-        if(finishOrder.length===1){sndCheer();spawnConfetti(TRACK+2);}
       }
       return;
     }
@@ -3155,6 +3176,7 @@ function stepRace(dt){
     if(r.debuffT>0)v*=(DEBUFF_MULT[r.debuff]||0.4);
     v*=Math.min(1,raceT*1.5);
     r.speed+=(v-r.speed)*Math.min(1,dt*3.0);
+    var prevPos=r.pos;
     r.pos+=r.speed*dt;
     r.phase+=dt*(4+r.speed*0.85);
     if(r.speed>6.5&&Math.random()<dt*(r.burst>0?17:9))
@@ -3164,12 +3186,17 @@ function stepRace(dt){
     else if(r.speed>13.8&&Math.random()<dt*7)
       spawnSpeedLine(r.pos-0.9,0.55,r.z);
     if(r.pos>=TRACK&&!r.finished){
-      r.finished=true;r.time=raceT;finishOrder.push(r);
+      r.finished=true;r.time=crossTime(prevPos,r.pos,dt);finishOrder.push(r);
       spawnDust(r.pos,0.3,r.z,7,true);
-      if(finishOrder.length===1){sndCheer();spawnConfetti(TRACK+2);}
-      else beep(880+finishOrder.length*60,0.18,"triangle",0.06);
     }
   });
+  /* rank finishers by exact interpolated crossing time (random tie key
+     for a dead heat), not by the order they were registered this frame */
+  if(finishOrder.length>prevFinishCount){
+    finishOrder.sort(function(x,y){return (x.time-y.time)||(x.tie-y.tie);});
+    if(prevFinishCount===0){sndCheer();spawnConfetti(TRACK+2);}
+    else beep(880+finishOrder.length*60,0.18,"triangle",0.06);
+  }
   racers.forEach(function(r){
     var d=dotEls[r.i];
     if(d)d.style.left=(Math.min(1,r.pos/TRACK)*100)+"%";
